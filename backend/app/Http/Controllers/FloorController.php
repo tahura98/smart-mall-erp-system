@@ -9,9 +9,6 @@ use Illuminate\Validation\Rule;
 
 class FloorController extends Controller
 {
-    /**
-     * Display a listing of all floors with unit statistics.
-     */
     public function index(): JsonResponse
     {
         $floors = Floor::withCount([
@@ -33,9 +30,7 @@ class FloorController extends Controller
         ]);
     }
 
-    /**
-     * Store a newly created floor in storage.
-     */
+    
     public function store(Request $request): JsonResponse
     {
         $validated = $request->validate([
@@ -62,9 +57,7 @@ class FloorController extends Controller
         ], 201);
     }
 
-    /**
-     * Display the specified floor with units.
-     */
+    
     public function show(int $id): JsonResponse
     {
         $floor = Floor::with(['units.activeLease'])->findOrFail($id);
@@ -75,9 +68,7 @@ class FloorController extends Controller
         ]);
     }
 
-    /**
-     * Update the specified floor.
-     */
+    
     public function update(Request $request, int $id): JsonResponse
     {
         $floor = Floor::findOrFail($id);
@@ -107,9 +98,7 @@ class FloorController extends Controller
         ]);
     }
 
-    /**
-     * Remove the specified floor from storage.
-     */
+    
     public function destroy(int $id): JsonResponse
     {
         $floor = Floor::withCount('units')->findOrFail($id);

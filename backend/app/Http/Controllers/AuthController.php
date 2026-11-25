@@ -10,9 +10,7 @@ use Illuminate\Validation\ValidationException;
 
 class AuthController extends Controller
 {
-    /**
-     * Authenticate user and issue Sanctum token with role-based abilities.
-     */
+    
     public function login(Request $request): JsonResponse
     {
         $validated = $request->validate([
@@ -67,11 +65,10 @@ class AuthController extends Controller
         $token = $user->createToken('toc_erp_auth_token', $abilities)->plainTextToken;
 
         $redirectPath = match ($user->role) {
-            'super_admin' => '/admin/dashboard',
-            'accounts_officer' => '/accounts/dashboard',
-            'tenant' => '/tenant/dashboard',
-            'parking_operator' => '/parking/dashboard',
-            default => '/dashboard',
+            'super_admin', 'accounts_officer' => '/admin',
+            'tenant' => '/tenant',
+            'parking_operator' => '/parking',
+            default => '/admin',
         };
 
         return response()->json([

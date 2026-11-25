@@ -15,24 +15,19 @@ use Illuminate\Http\Request;
 
 class DashboardController extends Controller
 {
-    /**
-     * Get aggregate ERP dashboard statistics for management.
-     */
+    
     public function stats(Request $request): JsonResponse
     {
         $user = $request->user();
 
-        // If user is tenant, redirect to tenant-specific dashboard data
         if ($user && $user->role === 'tenant') {
             return $this->tenantStats($user);
         }
 
-        // If user is parking operator, redirect to parking summary
         if ($user && $user->role === 'parking_operator') {
             return $this->parkingOperatorStats();
         }
 
-        // General / Admin / Accounts Officer metrics:
         $totalFloors = Floor::count();
         $totalUnits = Unit::count();
         $occupiedUnits = Unit::where('status', 'Occupied')->count();
@@ -40,36 +35,30 @@ class DashboardController extends Controller
         $maintenanceUnits = Unit::where('status', 'Maintenance')->count();
         $occupancyRate = $totalUnits > 0 ? round(($occupiedUnits / $totalUnits) * 100, 1) : 0;
 
-        // Commercial Financials in BDT (৳)
         $totalBilledBdt = Invoice::sum('total_payable_bdt');
         $totalCollectedBdt = Invoice::where('status', 'Paid')->sum('total_payable_bdt');
         $totalUnpaidBdt = Invoice::where('status', 'Unpaid')->sum('total_payable_bdt');
         $totalOverdueBdt = Invoice::where('status', 'Overdue')->sum('total_payable_bdt');
 
-        // Security deposits & Advance rent held
         $totalSecurityDeposits = Lease::where('status', 'Active')->sum('security_deposit_bdt');
         $totalAdvanceRent = Lease::where('status', 'Active')->sum('advance_rent_bdt');
 
-        // Active Leases & Expiring soon (within 30 days)
         $activeLeasesCount = Lease::where('status', 'Active')->count();
         $expiringLeasesCount = Lease::where('status', 'Active')
             ->whereBetween('end_date', [Carbon::today(), Carbon::today()->addDays(30)])
             ->count();
 
-        // Parking operations
         $currentlyParked = ParkingLog::where('status', 'Parked')->count();
         $todayParkingRevenue = ParkingLog::whereDate('exit_time', Carbon::today())
             ->whereIn('status', ['Exited', 'Lost Token'])
             ->sum('fee_bdt');
 
-        // Maintenance tickets
         $openTicketsCount = MaintenanceTicket::whereIn('status', ['Open', 'In Progress'])->count();
         $urgentTicketsCount = MaintenanceTicket::whereIn('status', ['Open', 'In Progress'])
             ->where('priority', 'Urgent')
             ->count();
         $resolvedTicketsCount = MaintenanceTicket::where('status', 'Resolved')->count();
 
-        // Recent activities
         $recentInvoices = Invoice::with(['unit', 'lease'])->latest()->limit(5)->get();
         $recentTickets = MaintenanceTicket::with(['unit', 'tenant'])->latest()->limit(5)->get();
 
@@ -112,9 +101,7 @@ class DashboardController extends Controller
         ]);
     }
 
-    /**
-     * Tenant-specific dashboard metrics.
-     */
+    
     protected function tenantStats(User $user): JsonResponse
     {
         $leases = Lease::with(['unit.floor'])
@@ -154,9 +141,7 @@ class DashboardController extends Controller
         ]);
     }
 
-    /**
-     * Parking operator specific dashboard metrics.
-     */
+    
     protected function parkingOperatorStats(): JsonResponse
     {
         $currentlyParked = ParkingLog::where('status', 'Parked')->count();

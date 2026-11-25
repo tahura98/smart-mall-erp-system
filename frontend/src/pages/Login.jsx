@@ -73,7 +73,6 @@ export default function Login() {
           Commercial Complex & Shopping Mall ERP
         </p>
         <p className="mt-1 text-xs text-slate-400">
-          Dhaka Premier Real Estate & Facility Management Corporation
         </p>
       </div>
 

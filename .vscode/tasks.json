@@ -2,9 +2,9 @@
   "version": "2.0.0",
   "tasks": [
     {
-      "label": "🚀 Start Full Stack (Backend + Frontend)",
+      "label": "🚀 Start Full Stack (TOC Backend + Frontend)",
       "dependsOn": [
-        "Start Laravel Backend",
+        "Start PHP Backend Server",
         "Start React Frontend"
       ],
       "group": {
@@ -14,9 +14,9 @@
       "problemMatcher": []
     },
     {
-      "label": "Start Laravel Backend",
+      "label": "Start PHP Backend Server",
       "type": "shell",
-      "command": "powershell -NoExit -Command \"$env:PATH='D:\\Xampp\\php;D:\\Xampp\\mysql\\bin;'+$env:PATH; cd backend; php artisan serve\"",
+      "command": "powershell -NoExit -Command \"if (Test-Path 'C:\\xampp\\php\\php.exe') { $env:PATH='C:\\xampp\\php;C:\\xampp\\mysql\\bin;'+$env:PATH } elseif (Test-Path 'D:\\Xampp\\php\\php.exe') { $env:PATH='D:\\Xampp\\php;D:\\Xampp\\mysql\\bin;'+$env:PATH }; cd backend; php -S 127.0.0.1:8000 server.php\"",
       "isBackground": true,
       "problemMatcher": [],
       "presentation": {
@@ -40,7 +40,7 @@
     {
       "label": "📦 Setup Database (Import schema & seed into MySQL)",
       "type": "shell",
-      "command": "powershell -Command \"$env:PATH='D:\\Xampp\\mysql\\bin;'+$env:PATH; mysql -u root < backend/database/schema_and_seed.sql\"",
+      "command": "powershell -Command \"if (Test-Path 'C:\\xampp\\mysql\\bin') { $env:PATH='C:\\xampp\\mysql\\bin;'+$env:PATH } elseif (Test-Path 'D:\\Xampp\\mysql\\bin') { $env:PATH='D:\\Xampp\\mysql\\bin;'+$env:PATH }; cmd /c 'mysql -u root < backend/database/schema_and_seed.sql'\"",
       "problemMatcher": [],
       "presentation": {
         "reveal": "always"
