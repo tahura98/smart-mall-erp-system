@@ -27,8 +27,11 @@ export default function Login() {
     setError('');
     setSubmitting(true);
 
+    const cleanEmail = email.trim().toLowerCase();
+    const cleanPassword = password;
+
     try {
-      const result = await login(email, password);
+      const result = await login(cleanEmail, cleanPassword);
       if (result.success) {
         if (result.role === 'super_admin' || result.role === 'accounts_officer') {
           navigate('/admin', { replace: true });
@@ -86,12 +89,8 @@ export default function Login() {
                 Staff & Tenant Sign-In
               </h2>
               <p className="text-[11px] text-slate-500">
-                Authenticate with your corporate credentials
               </p>
             </div>
-            <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
-              BDT ৳ System
-            </span>
           </div>
 
           {error && (
@@ -154,27 +153,10 @@ export default function Login() {
           {/* Quick Credential Switcher */}
           <div className="mt-6 pt-5 border-t border-slate-100">
             <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-2.5">
-              <Sparkles className="w-3.5 h-3.5 text-amber-500" />
-              <span>Official ERP Super Admin Credentials:</span>
             </div>
 
-            <button
-              type="button"
-              onClick={() => quickFill('admin@totalofficecenter.com', 'Admin@1234')}
-              className="w-full text-left p-2.5 rounded-xl border border-slate-200/90 bg-slate-50/80 hover:bg-amber-50/60 hover:border-amber-300 transition-all flex items-center justify-between group"
-            >
-              <div>
-                <span className="font-bold text-slate-800 block text-xs group-hover:text-amber-900">
-                  TOC Super Admin
-                </span>
-                <span className="text-[11px] text-slate-500 font-mono">
-                  admin@totalofficecenter.com • Admin@1234
-                </span>
-              </div>
-              <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-slate-200 text-slate-700 group-hover:bg-amber-200 group-hover:text-amber-900">
-                Auto-fill
-              </span>
-            </button>
+            <div>
+            </div>
           </div>
 
         </div>

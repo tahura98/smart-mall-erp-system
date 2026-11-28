@@ -25,10 +25,28 @@ class EnsureRole
             ], 401);
         }
 
-        if (!in_array($user->role, $roles)) {
+        if (isset($user->is_active) && !$user->is_active) {
             return response()->json([
                 'success' => false,
-                'message' => 'Forbidden. Access restricted to: ' . implode(', ', $roles),
+                'message' => 'Your account has been deactivated. Please contact administration.',
+            ], 403);
+        }
+
+        // Flatten and trim comma-separated role arguments
+        $allowedRoles = [];
+        foreach ($roles as $roleGroup) {
+            foreach (explode(',', $roleGroup) as $r) {
+                $trimmed = trim($r);
+                if ($trimmed !== '') {
+                    $allowedRoles[] = $trimmed;
+                }
+            }
+        }
+
+        if (!in_array(trim((string)$user->role), $allowedRoles, true)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Forbidden. Access restricted to: ' . implode(', ', $allowedRoles),
                 'your_role' => $user->role,
             ], 403);
         }

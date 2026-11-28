@@ -1,11 +1,13 @@
 import React, { useState } from 'react';
 import Header from '../../components/common/Header';
+import { useAuth } from '../../context/AuthContext';
 import AdminOverview from './AdminOverview';
 import AdminDirectory from './AdminDirectory';
 import AdminLeases from './AdminLeases';
 import AdminBilling from './AdminBilling';
 import AdminMaintenance from './AdminMaintenance';
 import AdminParking from './AdminParking';
+import AdminStaff from './AdminStaff';
 import InvoicePrintModal from '../../components/common/InvoicePrintModal';
 import {
   LayoutDashboard,
@@ -14,20 +16,33 @@ import {
   Receipt,
   Wrench,
   Car,
+  Users,
 } from 'lucide-react';
 
 export default function AdminDashboard() {
-  const [currentTab, setCurrentTab] = useState('overview');
+  const { user } = useAuth();
+  const isSuperAdmin = user?.role === 'super_admin';
+  const isAccountsOfficer = user?.role === 'accounts_officer';
+  const [currentTab, setCurrentTab] = useState(isAccountsOfficer ? 'billing' : 'overview');
   const [activePrintInvoice, setActivePrintInvoice] = useState(null);
 
-  const navItems = [
-    { id: 'overview', label: 'Overview Dashboard', icon: LayoutDashboard },
-    { id: 'directory', label: 'Space & Floors', icon: Layers },
-    { id: 'leases', label: 'Tenants & Leases', icon: FileCheck },
-    { id: 'billing', label: 'Billing & Utilities', icon: Receipt },
-    { id: 'maintenance', label: 'Maintenance Desk', icon: Wrench },
-    { id: 'parking', label: 'Basement Parking', icon: Car },
-  ];
+  const navItems = isAccountsOfficer
+    ? [
+        { id: 'billing', label: 'Billing & Finance Portal', icon: Receipt },
+        { id: 'overview', label: 'Overview Metrics', icon: LayoutDashboard },
+        { id: 'directory', label: 'Space & Floors', icon: Layers },
+        { id: 'leases', label: 'Tenants & Leases', icon: FileCheck },
+        { id: 'maintenance', label: 'Maintenance Desk', icon: Wrench },
+      ]
+    : [
+        { id: 'overview', label: 'Executive Admin Portal', icon: LayoutDashboard },
+        { id: 'directory', label: 'Space & Floors', icon: Layers },
+        { id: 'leases', label: 'Tenants & Leases', icon: FileCheck },
+        { id: 'billing', label: 'Billing & Utilities', icon: Receipt },
+        { id: 'maintenance', label: 'Maintenance Desk', icon: Wrench },
+        { id: 'parking', label: 'Basement Parking', icon: Car },
+        ...(isSuperAdmin ? [{ id: 'staff', label: 'Staff Management', icon: Users }] : []),
+      ];
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col font-sans">
@@ -80,6 +95,8 @@ export default function AdminDashboard() {
           {currentTab === 'maintenance' && <AdminMaintenance />}
 
           {currentTab === 'parking' && <AdminParking />}
+
+          {currentTab === 'staff' && <AdminStaff />}
         </main>
       </div>
 

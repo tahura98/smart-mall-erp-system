@@ -126,14 +126,14 @@ if ($uri === '/api/ping' || $uri === '/ping') {
 // --------------------------------------------------------------------------
 if ($uri === '/api/login' && $method === 'POST') {
     $input = getJsonInput();
-    $email = trim($input['email'] ?? '');
-    $password = $input['password'] ?? '';
+    $email = strtolower(trim($input['email'] ?? ''));
+    $password = (string)($input['password'] ?? '');
 
     if (empty($email) || empty($password)) {
         sendResponse(422, ['success' => false, 'message' => 'Email and password are required.']);
     }
 
-    $stmt = $pdo->prepare("SELECT * FROM users WHERE email = ? LIMIT 1");
+    $stmt = $pdo->prepare("SELECT * FROM users WHERE LOWER(TRIM(email)) = ? LIMIT 1");
     $stmt->execute([$email]);
     $user = $stmt->fetch();
 
@@ -150,6 +150,14 @@ if ($uri === '/api/login' && $method === 'POST') {
         sendResponse(401, [
             'success' => false,
             'message' => 'Invalid email or password credentials. For Super Admin, use admin@totalofficecenter.com / Admin@1234.',
+        ]);
+    }
+
+    // Only reject if explicitly deactivated
+    if (isset($user['is_active']) && ((int)$user['is_active'] === 0 || $user['is_active'] === false)) {
+        sendResponse(403, [
+            'success' => false,
+            'message' => 'Your account has been deactivated. Please contact Total Office Center administration.',
         ]);
     }
 
@@ -206,9 +214,197 @@ if ($uri === '/api/me' && $method === 'GET') {
 }
 
 // --------------------------------------------------------------------------
+// Staff & User Management (/api/users)
+// --------------------------------------------------------------------------
+if ($uri === '/api/users' && $method === 'GET') {
+    $roleFilter = $_GET['role'] ?? '';
+    $search = trim($_GET['search'] ?? '');
+
+    $whereClauses = [];
+    $params = [];
+
+    if (!empty($roleFilter)) {
+        $roles = array_map('trim', explode(',', $roleFilter));
+        $placeholders = implode(',', array_fill(0, count($roles), '?'));
+        $whereClauses[] = "role IN ($placeholders)";
+        $params = array_merge($params, $roles);
+    }
+
+    if (!empty($search)) {
+        $whereClauses[] = "(name LIKE ? OR email LIKE ? OR phone LIKE ?)";
+        $params[] = "%$search%";
+        $params[] = "%$search%";
+        $params[] = "%$search%";
+    }
+
+    $whereSql = !empty($whereClauses) ? ('WHERE ' . implode(' AND ', $whereClauses)) : '';
+    $stmt = $pdo->prepare("SELECT id, name, email, phone, role, is_active, created_at FROM users $whereSql ORDER BY id DESC");
+    $stmt->execute($params);
+    $usersRaw = $stmt->fetchAll();
+
+    $users = array_map(function ($u) {
+        return [
+            'id' => (int)$u['id'],
+            'name' => $u['name'],
+            'email' => $u['email'],
+            'phone' => $u['phone'],
+            'role' => $u['role'],
+            'is_active' => (bool)$u['is_active'],
+            'created_at' => $u['created_at'],
+        ];
+    }, $usersRaw);
+
+    sendResponse(200, [
+        'success' => true,
+        'users' => [
+            'data' => $users,
+            'total' => count($users),
+        ],
+    ]);
+}
+
+if ($uri === '/api/users' && $method === 'POST') {
+    $input = getJsonInput();
+    $name = trim($input['name'] ?? '');
+    $email = strtolower(trim($input['email'] ?? ''));
+    $phone = trim($input['phone'] ?? '');
+    $role = trim($input['role'] ?? 'accounts_officer');
+    $password = $input['password'] ?? '';
+    $isActive = isset($input['is_active']) ? (int)(bool)$input['is_active'] : 1;
+
+    if (empty($name) || empty($email) || empty($password)) {
+        sendResponse(422, ['success' => false, 'message' => 'Name, email, and password are required.']);
+    }
+
+    if (!in_array($role, ['accounts_officer', 'parking_operator', 'super_admin', 'tenant'])) {
+        sendResponse(422, ['success' => false, 'message' => 'Staff role must be accounts_officer or parking_operator.']);
+    }
+
+    // Check duplicate email
+    $stmt = $pdo->prepare("SELECT id FROM users WHERE email = ? LIMIT 1");
+    $stmt->execute([$email]);
+    if ($stmt->fetch()) {
+        sendResponse(422, ['success' => false, 'message' => "The email '{$email}' is already registered in the system."]);
+    }
+
+    $hash = password_hash($password, PASSWORD_BCRYPT);
+    $insert = $pdo->prepare("INSERT INTO users (name, email, phone, role, password, is_active, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, NOW(), NOW())");
+    $insert->execute([$name, $email, $phone ?: null, $role, $hash, $isActive]);
+    $newId = (int)$pdo->lastInsertId();
+
+    sendResponse(201, [
+        'success' => true,
+        'message' => "Staff user {$name} ({$role}) registered successfully.",
+        'user' => [
+            'id' => $newId,
+            'name' => $name,
+            'email' => $email,
+            'phone' => $phone ?: null,
+            'role' => $role,
+            'is_active' => (bool)$isActive,
+            'created_at' => date('Y-m-d H:i:s'),
+        ],
+        'credentials' => [
+            'email' => $email,
+            'password' => $password,
+            'role' => $role,
+        ],
+    ]);
+}
+
+if (preg_match('#^/api/users/(\d+)/toggle-status$#', $uri, $m)) {
+    $targetId = (int)$m[1];
+    $stmt = $pdo->prepare("SELECT * FROM users WHERE id = ? LIMIT 1");
+    $stmt->execute([$targetId]);
+    $u = $stmt->fetch();
+    if (!$u) {
+        sendResponse(404, ['success' => false, 'message' => 'User not found.']);
+    }
+    if ($u['email'] === 'admin@totalofficecenter.com') {
+        sendResponse(403, ['success' => false, 'message' => 'Primary Super Admin account cannot be deactivated.']);
+    }
+    $newStatus = $u['is_active'] ? 0 : 1;
+    $pdo->prepare("UPDATE users SET is_active = ? WHERE id = ?")->execute([$newStatus, $targetId]);
+    $statusText = $newStatus ? 'activated' : 'deactivated';
+    sendResponse(200, [
+        'success' => true,
+        'message' => "User {$u['name']} has been {$statusText}.",
+        'is_active' => (bool)$newStatus,
+    ]);
+}
+
+// --------------------------------------------------------------------------
 // 2. Dashboard Statistics
 // --------------------------------------------------------------------------
 if ($uri === '/api/dashboard/stats' && $method === 'GET') {
+    $authUser = getAuthUser($pdo);
+
+    // If tenant, return tenant-specific dashboard
+    if ($authUser && $authUser['role'] === 'tenant') {
+        $tenantId = (int)$authUser['id'];
+        $leasesStmt = $pdo->prepare("SELECT l.*, u.unit_no, u.size_sqft, f.level_name, f.zone_type 
+            FROM leases l 
+            LEFT JOIN units u ON u.id = l.unit_id 
+            LEFT JOIN floors f ON f.id = u.floor_id 
+            WHERE l.tenant_user_id = ? AND l.status = 'Active' ORDER BY l.id DESC");
+        $leasesStmt->execute([$tenantId]);
+        $activeUnits = $leasesStmt->fetchAll();
+
+        $activeLeaseIds = array_column($activeUnits, 'id');
+        $invoices = [];
+        $totalDue = 0;
+        $dueCount = 0;
+        if (!empty($activeLeaseIds)) {
+            $inClause = implode(',', array_map('intval', $activeLeaseIds));
+            $invStmt = $pdo->query("SELECT * FROM invoices WHERE lease_id IN ($inClause) ORDER BY id DESC LIMIT 10");
+            $invoices = $invStmt->fetchAll();
+
+            $dueStmt = $pdo->query("SELECT COALESCE(SUM(total_payable_bdt), 0) AS total_due, COUNT(*) AS cnt FROM invoices WHERE lease_id IN ($inClause) AND status IN ('Unpaid', 'Overdue')");
+            $dueRow = $dueStmt->fetch();
+            $totalDue = (float)($dueRow['total_due'] ?? 0);
+            $dueCount = (int)($dueRow['cnt'] ?? 0);
+        }
+
+        $ticketStmt = $pdo->prepare("SELECT t.*, u.unit_no FROM maintenance_tickets t LEFT JOIN units u ON u.id = t.unit_id WHERE t.tenant_user_id = ? ORDER BY t.id DESC LIMIT 10");
+        $ticketStmt->execute([$tenantId]);
+        $recentTickets = $ticketStmt->fetchAll();
+
+        sendResponse(200, [
+            'success' => true,
+            'data' => [
+                'role' => 'tenant',
+                'active_units' => array_map(function ($r) {
+                    return [
+                        'id' => (int)$r['id'],
+                        'agreement_no' => $r['agreement_no'],
+                        'unit_id' => (int)$r['unit_id'],
+                        'company_or_shop_name' => $r['company_or_shop_name'],
+                        'proprietor_name' => $r['proprietor_name'],
+                        'phone_bd' => $r['phone_bd'],
+                        'trade_license_no' => $r['trade_license_no'],
+                        'tin_no' => $r['tin_no'],
+                        'start_date' => $r['start_date'],
+                        'end_date' => $r['end_date'],
+                        'status' => $r['status'],
+                        'unit' => [
+                            'id' => (int)$r['unit_id'],
+                            'unit_no' => $r['unit_no'],
+                            'size_sqft' => (float)$r['size_sqft'],
+                            'floor' => [
+                                'level_name' => $r['level_name'],
+                                'zone_type' => $r['zone_type'],
+                            ],
+                        ],
+                    ];
+                }, $activeUnits),
+                'total_due_bdt' => $totalDue,
+                'due_invoices_count' => $dueCount,
+                'recent_invoices' => $invoices,
+                'recent_tickets' => $recentTickets,
+            ],
+        ]);
+    }
+
     // Property KPIs
     $totalFloors = (int)$pdo->query("SELECT COUNT(*) FROM floors")->fetchColumn();
     $totalUnits = (int)$pdo->query("SELECT COUNT(*) FROM units")->fetchColumn();
@@ -427,17 +623,40 @@ if (preg_match('#^/api/units/(\d+)$#', $uri, $m)) {
 // 5. Commercial Leases Management
 // --------------------------------------------------------------------------
 if ($uri === '/api/leases' && $method === 'GET') {
+    $authUser = getAuthUser($pdo);
+    $where = [];
+    $params = [];
+
+    // Tenants only see their own leased units
+    if ($authUser && $authUser['role'] === 'tenant') {
+        $where[] = "l.tenant_user_id = ?";
+        $params[] = (int)$authUser['id'];
+    }
+    if (!empty($_GET['status'])) {
+        $where[] = "l.status = ?";
+        $params[] = $_GET['status'];
+    }
+    if (!empty($_GET['unit_id'])) {
+        $where[] = "l.unit_id = ?";
+        $params[] = (int)$_GET['unit_id'];
+    }
+
+    $whereSql = !empty($where) ? ('WHERE ' . implode(' AND ', $where)) : '';
     $sql = "SELECT l.*, u.unit_no, u.size_sqft, f.level_name, f.zone_type 
             FROM leases l 
             LEFT JOIN units u ON u.id = l.unit_id 
             LEFT JOIN floors f ON f.id = u.floor_id 
+            $whereSql 
             ORDER BY l.id DESC";
-    $leasesRaw = $pdo->query($sql)->fetchAll();
+    $stmt = $pdo->prepare($sql);
+    $stmt->execute($params);
+    $leasesRaw = $stmt->fetchAll();
     $leases = array_map(function ($r) {
         return [
             'id' => (int)$r['id'],
             'agreement_no' => $r['agreement_no'],
             'unit_id' => (int)$r['unit_id'],
+            'tenant_user_id' => (int)($r['tenant_user_id'] ?? 0),
             'company_or_shop_name' => $r['company_or_shop_name'],
             'proprietor_name' => $r['proprietor_name'],
             'phone_bd' => $r['phone_bd'],
@@ -465,27 +684,108 @@ if ($uri === '/api/leases' && $method === 'GET') {
 
 if ($uri === '/api/leases' && $method === 'POST') {
     $input = getJsonInput();
-    $agreementNo = $input['agreement_no'] ?: ('TOC-LSE-' . date('Y') . '-' . rand(1000, 9999));
-    $stmt = $pdo->prepare("INSERT INTO leases (agreement_no, unit_id, company_or_shop_name, proprietor_name, phone_bd, trade_license_no, tin_no, security_deposit_bdt, advance_rent_bdt, start_date, end_date, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())");
+    $agreementNo = !empty($input['agreement_no']) ? $input['agreement_no'] : ('TOC-LSE-' . date('Y') . '-' . rand(1000, 9999));
+    $unitId = (int)($input['unit_id'] ?? 0);
+    $companyName = trim($input['company_or_shop_name'] ?? '');
+    $proprietorName = trim($input['proprietor_name'] ?? '');
+    $phone = trim($input['phone_bd'] ?? '');
+    $tradeLicense = trim($input['trade_license_no'] ?? '');
+    $tin = trim($input['tin_no'] ?? '');
+    $deposit = (float)($input['security_deposit_bdt'] ?? 0);
+    $advance = (float)($input['advance_rent_bdt'] ?? 0);
+    $startDate = $input['start_date'] ?? date('Y-m-d');
+    $endDate = $input['end_date'] ?? date('Y-m-d', strtotime('+1 year'));
+    $status = $input['status'] ?? 'Active';
+
+    // Tenant user handling (Link existing or auto-create)
+    $tenantUserId = !empty($input['tenant_user_id']) ? (int)$input['tenant_user_id'] : null;
+    $tenantEmail = strtolower(trim($input['tenant_email'] ?? $input['email'] ?? ''));
+    $tenantPassword = !empty($input['tenant_password']) ? $input['tenant_password'] : (!empty($input['password']) ? $input['password'] : 'Tenant@1234');
+    $tenantUser = null;
+
+    if ($tenantUserId) {
+        $tStmt = $pdo->prepare("SELECT * FROM users WHERE id = ? LIMIT 1");
+        $tStmt->execute([$tenantUserId]);
+        $tenantUser = $tStmt->fetch();
+    } else {
+        if (!empty($tenantEmail)) {
+            $tStmt = $pdo->prepare("SELECT * FROM users WHERE email = ? LIMIT 1");
+            $tStmt->execute([$tenantEmail]);
+            $tenantUser = $tStmt->fetch();
+        }
+        if (!empty($tenantUser)) {
+            $tenantUserId = (int)$tenantUser['id'];
+            if ($tenantUser['role'] !== 'super_admin' && $tenantUser['role'] !== 'accounts_officer') {
+                $pdo->prepare("UPDATE users SET role = 'tenant' WHERE id = ?")->execute([$tenantUserId]);
+            }
+        } else {
+            // Auto create tenant user
+            if (empty($tenantEmail)) {
+                $slug = preg_replace('/[^a-z0-9]+/', '', strtolower($companyName)) ?: ('tenant' . rand(100, 999));
+                $tenantEmail = $slug . '@tenant.totalofficecenter.com';
+                $counter = 1;
+                while ($pdo->query("SELECT id FROM users WHERE email = '{$tenantEmail}' LIMIT 1")->fetch()) {
+                    $tenantEmail = $slug . $counter . '@tenant.totalofficecenter.com';
+                    $counter++;
+                }
+            }
+            $hash = password_hash($tenantPassword, PASSWORD_BCRYPT);
+            $userInsert = $pdo->prepare("INSERT INTO users (name, email, phone, role, password, is_active, created_at, updated_at) VALUES (?, ?, ?, 'tenant', ?, 1, NOW(), NOW())");
+            $userInsert->execute([$proprietorName ?: $companyName, $tenantEmail, $phone ?: null, $hash]);
+            $tenantUserId = (int)$pdo->lastInsertId();
+            $tenantUser = [
+                'id' => $tenantUserId,
+                'name' => $proprietorName ?: $companyName,
+                'email' => $tenantEmail,
+                'role' => 'tenant',
+            ];
+        }
+    }
+
+    $stmt = $pdo->prepare("INSERT INTO leases (agreement_no, unit_id, tenant_user_id, company_or_shop_name, proprietor_name, phone_bd, trade_license_no, tin_no, security_deposit_bdt, advance_rent_bdt, start_date, end_date, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())");
     $stmt->execute([
         $agreementNo,
-        $input['unit_id'],
-        $input['company_or_shop_name'],
-        $input['proprietor_name'],
-        $input['phone_bd'],
-        $input['trade_license_no'],
-        $input['tin_no'],
-        $input['security_deposit_bdt'] ?? 0,
-        $input['advance_rent_bdt'] ?? 0,
-        $input['start_date'],
-        $input['end_date'],
-        $input['status'] ?? 'Active',
+        $unitId,
+        $tenantUserId,
+        $companyName,
+        $proprietorName,
+        $phone,
+        $tradeLicense,
+        $tin,
+        $deposit,
+        $advance,
+        $startDate,
+        $endDate,
+        $status,
     ]);
+    $leaseId = (int)$pdo->lastInsertId();
+
     // Auto-update unit to Occupied
-    if (($input['status'] ?? 'Active') === 'Active') {
-        $pdo->prepare("UPDATE units SET status = 'Occupied' WHERE id = ?")->execute([$input['unit_id']]);
+    if ($status === 'Active') {
+        $pdo->prepare("UPDATE units SET status = 'Occupied' WHERE id = ?")->execute([$unitId]);
     }
-    sendResponse(201, ['success' => true, 'message' => "Lease {$agreementNo} executed."]);
+
+    sendResponse(201, [
+        'success' => true,
+        'message' => "Lease agreement {$agreementNo} executed. Tenant portal credentials generated.",
+        'lease' => [
+            'id' => $leaseId,
+            'agreement_no' => $agreementNo,
+            'unit_id' => $unitId,
+            'tenant_user_id' => $tenantUserId,
+            'company_or_shop_name' => $companyName,
+            'proprietor_name' => $proprietorName,
+            'phone_bd' => $phone,
+            'status' => $status,
+        ],
+        'credentials' => [
+            'email' => $tenantEmail ?: ($tenantUser['email'] ?? ''),
+            'password' => $tenantPassword,
+            'name' => $proprietorName ?: $companyName,
+            'role' => 'tenant',
+            'portal_url' => '/tenant',
+        ],
+    ]);
 }
 
 if (preg_match('#^/api/leases/(\d+)/terminate$#', $uri, $m)) {
@@ -502,14 +802,44 @@ if (preg_match('#^/api/leases/(\d+)/terminate$#', $uri, $m)) {
 // 6. Invoices & Commercial Billing Management
 // --------------------------------------------------------------------------
 if ($uri === '/api/invoices' && $method === 'GET') {
+    $authUser = getAuthUser($pdo);
+    $where = [];
+    $params = [];
+
+    // If user is a tenant, restrict to only their unit's invoices
+    if ($authUser && $authUser['role'] === 'tenant') {
+        $where[] = "l.tenant_user_id = ?";
+        $params[] = (int)$authUser['id'];
+    }
+    if (!empty($_GET['status'])) {
+        $where[] = "i.status = ?";
+        $params[] = $_GET['status'];
+    }
+    if (!empty($_GET['billing_month'])) {
+        $where[] = "i.billing_month = ?";
+        $params[] = $_GET['billing_month'];
+    }
+    if (!empty($_GET['unit_id'])) {
+        $where[] = "i.unit_id = ?";
+        $params[] = (int)$_GET['unit_id'];
+    }
+    if (!empty($_GET['search'])) {
+        $where[] = "i.invoice_no LIKE ?";
+        $params[] = "%" . trim($_GET['search']) . "%";
+    }
+
+    $whereSql = !empty($where) ? ('WHERE ' . implode(' AND ', $where)) : '';
     $sql = "SELECT i.*, u.unit_no, u.size_sqft, u.cam_rate_per_sqft, f.level_name, f.zone_type,
             l.company_or_shop_name, l.proprietor_name, l.phone_bd, l.trade_license_no, l.tin_no, l.agreement_no 
             FROM invoices i 
             LEFT JOIN units u ON u.id = i.unit_id 
             LEFT JOIN floors f ON f.id = u.floor_id 
             LEFT JOIN leases l ON l.id = i.lease_id 
+            $whereSql 
             ORDER BY i.id DESC";
-    $invRaw = $pdo->query($sql)->fetchAll();
+    $stmt = $pdo->prepare($sql);
+    $stmt->execute($params);
+    $invRaw = $stmt->fetchAll();
     $invoices = array_map(function ($r) {
         return [
             'id' => (int)$r['id'],
@@ -719,17 +1049,44 @@ if (preg_match('#^/api/parking/lost-token/(\d+)$#', $uri, $m)) {
 // 8. Maintenance Tickets
 // --------------------------------------------------------------------------
 if ($uri === '/api/maintenance/tickets' && $method === 'GET') {
+    $authUser = getAuthUser($pdo);
+    $where = [];
+    $params = [];
+
+    // Tenants only see their own tickets
+    if ($authUser && $authUser['role'] === 'tenant') {
+        $where[] = "t.tenant_user_id = ?";
+        $params[] = (int)$authUser['id'];
+    }
+    if (!empty($_GET['status'])) {
+        $where[] = "t.status = ?";
+        $params[] = $_GET['status'];
+    }
+    if (!empty($_GET['priority'])) {
+        $where[] = "t.priority = ?";
+        $params[] = $_GET['priority'];
+    }
+    if (!empty($_GET['unit_id'])) {
+        $where[] = "t.unit_id = ?";
+        $params[] = (int)$_GET['unit_id'];
+    }
+
+    $whereSql = !empty($where) ? ('WHERE ' . implode(' AND ', $where)) : '';
     $sql = "SELECT t.*, u.unit_no, f.level_name 
             FROM maintenance_tickets t 
             LEFT JOIN units u ON u.id = t.unit_id 
             LEFT JOIN floors f ON f.id = u.floor_id 
+            $whereSql 
             ORDER BY t.id DESC";
-    $ticketsRaw = $pdo->query($sql)->fetchAll();
+    $stmt = $pdo->prepare($sql);
+    $stmt->execute($params);
+    $ticketsRaw = $stmt->fetchAll();
     $tickets = array_map(function ($r) {
         return [
             'id' => (int)$r['id'],
             'ticket_no' => $r['ticket_no'],
             'unit_id' => (int)$r['unit_id'],
+            'tenant_user_id' => (int)($r['tenant_user_id'] ?? 0),
             'issue_category' => $r['issue_category'],
             'description' => $r['description'],
             'priority' => $r['priority'],
@@ -748,11 +1105,13 @@ if ($uri === '/api/maintenance/tickets' && $method === 'GET') {
 
 if ($uri === '/api/maintenance/tickets' && $method === 'POST') {
     $input = getJsonInput();
+    $authUser = getAuthUser($pdo);
     $ticketNo = 'TOC-TKT-' . date('Ym') . '-' . rand(1000, 9999);
-    $stmt = $pdo->prepare("INSERT INTO maintenance_tickets (ticket_no, unit_id, issue_category, description, priority, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'Open', NOW(), NOW())");
+    $stmt = $pdo->prepare("INSERT INTO maintenance_tickets (ticket_no, unit_id, tenant_user_id, issue_category, description, priority, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'Open', NOW(), NOW())");
     $stmt->execute([
         $ticketNo,
         $input['unit_id'] ?: null,
+        $authUser ? (int)$authUser['id'] : null,
         $input['issue_category'] ?? 'Central AC',
         $input['description'] ?? '',
         $input['priority'] ?? 'Medium',

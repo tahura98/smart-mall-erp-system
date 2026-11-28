@@ -14,20 +14,24 @@ class AuthController extends Controller
     public function login(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'email' => 'required|email',
+            'email' => 'required|string',
             'password' => 'required|string',
         ]);
 
-        $user = User::where('email', $validated['email'])->first();
+        $cleanEmail = strtolower(trim($validated['email']));
+        $cleanPassword = (string)$validated['password'];
 
-        if (!$user || !Hash::check($validated['password'], $user->password)) {
+        $user = User::whereRaw('LOWER(TRIM(email)) = ?', [$cleanEmail])->first();
+
+        if (!$user || !Hash::check($cleanPassword, $user->password)) {
             return response()->json([
                 'success' => false,
                 'message' => 'Invalid email or password credentials.',
             ], 401);
         }
 
-        if (!$user->is_active) {
+        // Only reject if explicitly set to inactive (falsy and not null)
+        if (isset($user->is_active) && ((int)$user->is_active === 0 || $user->is_active === false)) {
             return response()->json([
                 'success' => false,
                 'message' => 'Your account has been deactivated. Please contact Total Office Center administration.',
@@ -149,7 +153,7 @@ class AuthController extends Controller
     }
 
     /**
-     * Create a new user account (e.g. tenant or staff account).
+     * Create a new user account (e.g. staff or tenant account).
      */
     public function store(Request $request): JsonResponse
     {
@@ -160,11 +164,14 @@ class AuthController extends Controller
             'role' => 'required|in:super_admin,accounts_officer,tenant,parking_operator',
             'password' => 'required|string|min:6',
             'is_active' => 'nullable|boolean',
+        ], [
+            'role.in' => 'Staff role must be either accounts_officer or parking_operator (or super_admin/tenant).',
+            'phone.regex' => 'Phone number must be a valid Bangladeshi format (e.g. +88017XXXXXXXX or 017XXXXXXXX).',
         ]);
 
         $user = User::create([
-            'name' => $validated['name'],
-            'email' => $validated['email'],
+            'name' => trim($validated['name']),
+            'email' => strtolower(trim($validated['email'])),
             'phone' => $validated['phone'] ?? null,
             'role' => $validated['role'],
             'password' => Hash::make($validated['password']),
@@ -173,8 +180,13 @@ class AuthController extends Controller
 
         return response()->json([
             'success' => true,
-            'message' => "User {$user->name} created successfully.",
+            'message' => "User account for {$user->name} ({$user->role}) created successfully.",
             'user' => $user,
+            'credentials' => [
+                'email' => $user->email,
+                'password' => $validated['password'],
+                'role' => $user->role,
+            ],
         ], 201);
     }
 }

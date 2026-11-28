@@ -51,11 +51,7 @@ export default function Header({ currentSection, onNavigate }) {
 
           {/* Right Section: Currency Badge, User Info, Logout */}
           <div className="flex items-center gap-3 sm:gap-4">
-            {/* Currency Pill */}
-            <div className="hidden md:flex items-center gap-1.5 px-3 py-1 rounded-full bg-slate-800/80 border border-slate-700 text-xs text-slate-300 font-medium">
-              <Banknote className="w-3.5 h-3.5 text-amber-400" />
-              <span>Currency:</span>
-              <strong className="text-amber-400 font-semibold">BDT (৳)</strong>
+            <div className="hidden md:flex items-center gap-1.5 px-3 py-1 rounded-full border-slate-700 text-xs text-slate-300 font-medium">
             </div>
 
             {/* User Profile Pill */}

@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import api from '../../api/axios';
 import { formatBDT, formatDate } from '../../utils/formatters';
+import { useAuth } from '../../context/AuthContext';
 import {
   FileCheck,
   Plus,
@@ -15,10 +16,16 @@ import {
   AlertCircle,
   Eye,
   ShieldAlert,
+  Mail,
+  Lock,
+  Copy,
+  LogOut,
+  KeyRound,
 } from 'lucide-react';
 import EmptyState from '../../components/common/EmptyState';
 
 export default function AdminLeases() {
+  const { logout } = useAuth();
   const [leases, setLeases] = useState([]);
   const [vacantUnits, setVacantUnits] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -29,6 +36,10 @@ export default function AdminLeases() {
   // New Lease Modal state
   const [showModal, setShowModal] = useState(false);
   const [selectedLeaseDetails, setSelectedLeaseDetails] = useState(null);
+
+  // Executed Credentials Confirmation Modal
+  const [executedCredentials, setExecutedCredentials] = useState(null);
+  const [copied, setCopied] = useState(false);
 
   const [leaseForm, setLeaseForm] = useState({
     agreement_no: '',
@@ -43,6 +54,8 @@ export default function AdminLeases() {
     start_date: '',
     end_date: '',
     status: 'Active',
+    tenant_email: '',
+    tenant_password: 'Tenant@1234',
   });
 
   const fetchData = async () => {
@@ -92,6 +105,8 @@ export default function AdminLeases() {
       start_date: today,
       end_date: nextYearStr,
       status: 'Active',
+      tenant_email: '',
+      tenant_password: 'Tenant@1234',
     });
     setShowModal(true);
   };
@@ -99,13 +114,40 @@ export default function AdminLeases() {
   const handleSaveLease = async (e) => {
     e.preventDefault();
     try {
-      await api.post('/leases', leaseForm);
+      const res = await api.post('/leases', leaseForm);
       notify('success', `Agreement ${leaseForm.agreement_no} executed! Unit marked as Occupied.`);
       setShowModal(false);
+
+      const creds = res.data?.credentials || {
+        email:
+          leaseForm.tenant_email ||
+          `${leaseForm.company_or_shop_name.toLowerCase().replace(/[^a-z0-9]/g, '')}@tenant.totalofficecenter.com`,
+        password: leaseForm.tenant_password || 'Tenant@1234',
+        role: 'tenant',
+      };
+
+      setExecutedCredentials({
+        agreement_no: leaseForm.agreement_no,
+        company_or_shop_name: leaseForm.company_or_shop_name,
+        proprietor_name: leaseForm.proprietor_name,
+        unit_id: leaseForm.unit_id,
+        unit_no:
+          vacantUnits.find((u) => u.id === parseInt(leaseForm.unit_id))?.unit_no || 'Assigned Unit',
+        email: creds.email,
+        password: creds.password,
+        role: 'tenant',
+      });
+
       fetchData();
     } catch (err) {
       notify('error', err.response?.data?.message || 'Failed to create lease agreement.');
     }
+  };
+
+  const handleCopyCredentials = (text) => {
+    navigator.clipboard.writeText(text);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
   };
 
   const handleTerminateLease = async (lease) => {
@@ -460,6 +502,53 @@ export default function AdminLeases() {
                 </div>
               </div>
 
+              {/* Tenant Portal Account Credentials Setup */}
+              <div className="p-3.5 bg-sky-50/70 border border-sky-200 rounded-2xl space-y-3">
+                <div className="flex items-center gap-2 text-sky-900 font-bold">
+                  <KeyRound className="w-4 h-4 text-sky-600" />
+                  <span>Tenant Portal Account Credentials (For /login)</span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="font-bold text-slate-700 block mb-1">
+                      Tenant Login Email
+                    </label>
+                    <div className="relative">
+                      <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="email"
+                        placeholder="e.g. shop.tenant@totalofficecenter.com"
+                        value={leaseForm.tenant_email}
+                        onChange={(e) => setLeaseForm({ ...leaseForm, tenant_email: e.target.value })}
+                        className="w-full pl-9 pr-3 py-2 bg-white border border-sky-300 rounded-xl text-slate-900 text-xs focus:ring-2 focus:ring-sky-500 focus:outline-none font-medium"
+                      />
+                    </div>
+                    <p className="text-[10px] text-slate-500 mt-1">
+                      Leave blank to auto-generate based on company name.
+                    </p>
+                  </div>
+
+                  <div>
+                    <label className="font-bold text-slate-700 block mb-1">
+                      Tenant Password *
+                    </label>
+                    <div className="relative">
+                      <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        required
+                        value={leaseForm.tenant_password}
+                        onChange={(e) => setLeaseForm({ ...leaseForm, tenant_password: e.target.value })}
+                        className="w-full pl-9 pr-3 py-2 bg-white border border-sky-300 rounded-xl text-slate-900 text-xs focus:ring-2 focus:ring-sky-500 focus:outline-none font-mono font-bold"
+                      />
+                    </div>
+                    <p className="text-[10px] text-slate-500 mt-1">
+                      Tenant will use this password to access the Tenant Portal.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="font-bold text-slate-700 block mb-1">Commencement Date *</label>
@@ -509,6 +598,107 @@ export default function AdminLeases() {
         </div>
       )}
 
+      {/* MODAL: EXECUTED LEASE & TENANT CREDENTIALS CONFIRMATION */}
+      {executedCredentials && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-sm animate-fadeIn">
+          <div className="bg-white rounded-3xl max-w-lg w-full shadow-2xl border border-emerald-200 overflow-hidden">
+            <div className="p-6 bg-gradient-to-br from-slate-900 to-slate-950 text-white border-b border-emerald-500/30">
+              <div className="flex items-center gap-3">
+                <div className="w-11 h-11 rounded-2xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center border border-emerald-500/40">
+                  <CheckCircle2 className="w-6 h-6" />
+                </div>
+                <div>
+                  <h3 className="text-base font-extrabold uppercase tracking-wide">
+                    Lease Executed & Tenant Account Created!
+                  </h3>
+                  <p className="text-xs text-emerald-300">
+                    Agreement #{executedCredentials.agreement_no} &bull; Unit {executedCredentials.unit_no}
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="p-6 space-y-4 text-xs">
+              <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-1">
+                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
+                  Commercial Business & Unit
+                </span>
+                <p className="text-sm font-bold text-slate-900">
+                  {executedCredentials.company_or_shop_name} ({executedCredentials.proprietor_name})
+                </p>
+                <p className="text-slate-600 font-medium">
+                  Allocated Unit: <strong>{executedCredentials.unit_no}</strong> (Marked as Occupied)
+                </p>
+              </div>
+
+              {/* Tenant Login Credentials Card */}
+              <div className="p-4 bg-sky-50/80 border border-sky-200 rounded-2xl space-y-2.5">
+                <div className="flex items-center justify-between pb-2 border-b border-sky-200">
+                  <span className="font-extrabold text-sky-950 uppercase tracking-wider text-[11px] flex items-center gap-1.5">
+                    <KeyRound className="w-4 h-4 text-sky-600" />
+                    Tenant Portal Login Credentials
+                  </span>
+                  <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-sky-100 text-sky-800 border border-sky-300">
+                    Role: tenant
+                  </span>
+                </div>
+
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-bold text-slate-500">Sign-in Email:</span>
+                  <span className="font-mono font-bold text-slate-900 bg-white px-2 py-0.5 rounded border border-slate-200">
+                    {executedCredentials.email}
+                  </span>
+                </div>
+
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-bold text-slate-500">Password:</span>
+                  <span className="font-mono font-extrabold text-amber-800 bg-amber-50 px-2 py-0.5 rounded border border-amber-200">
+                    {executedCredentials.password}
+                  </span>
+                </div>
+
+                <p className="text-[10px] text-slate-500 mt-1">
+                  Tenant can log in at <code>/login</code> to view leased unit details, download monthly invoices, and submit maintenance tickets.
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleCopyCredentials(
+                      `Total Office Center - Tenant Login Credentials:\nAgreement: ${executedCredentials.agreement_no}\nUnit: ${executedCredentials.unit_no}\nEmail: ${executedCredentials.email}\nPassword: ${executedCredentials.password}\nPortal URL: /login`
+                    )
+                  }
+                  className="flex-1 py-2.5 px-3 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-bold transition-all flex items-center justify-center gap-1.5"
+                >
+                  <Copy className="w-3.5 h-3.5 text-slate-500" />
+                  {copied ? 'Copied to Clipboard!' : 'Copy Tenant Credentials'}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => logout()}
+                  className="py-2.5 px-3 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-black transition-all flex items-center justify-center gap-1.5 shadow-sm active:scale-95"
+                  title="Sign out now and test logging in with this newly created Tenant account"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  Sign Out to Test Tenant
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setExecutedCredentials(null)}
+                className="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold uppercase tracking-wider transition-all"
+              >
+                Done / Back to Lease Registry
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* MODAL: VIEW LEASE DETAILS */}
       {selectedLeaseDetails && (
         <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4">
@@ -542,6 +732,19 @@ export default function AdminLeases() {
                   <p className="text-slate-600">{selectedLeaseDetails.unit?.size_sqft} Sq. Ft.</p>
                 </div>
               </div>
+
+              {/* Linked Tenant Account info */}
+              {selectedLeaseDetails.tenant && (
+                <div className="p-3 bg-sky-50 border border-sky-200 rounded-xl flex items-center justify-between">
+                  <div>
+                    <span className="text-[10px] font-bold text-sky-800 uppercase tracking-wider block">Linked Tenant Login Account</span>
+                    <span className="font-mono font-bold text-sky-950 text-xs">{selectedLeaseDetails.tenant.email}</span>
+                  </div>
+                  <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-sky-100 text-sky-800 border border-sky-300">
+                    Tenant Portal Enabled
+                  </span>
+                </div>
+              )}
 
               <div className="grid grid-cols-2 gap-3 p-3 bg-slate-50 border border-slate-200 rounded-xl">
                 <div>

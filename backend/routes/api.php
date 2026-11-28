@@ -8,6 +8,7 @@ use App\Http\Controllers\LeaseController;
 use App\Http\Controllers\MaintenanceTicketController;
 use App\Http\Controllers\ParkingLogController;
 use App\Http\Controllers\UnitController;
+use App\Http\Controllers\UserController;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -50,12 +51,14 @@ Route::middleware('auth:sanctum')->group(function () {
     // Unified ERP Dashboard (adapts by user role)
     Route::get('/dashboard/stats', [DashboardController::class, 'stats']);
 
-    // User Management
+    // User & Staff Management
     Route::middleware('role:super_admin,accounts_officer')->group(function () {
-        Route::get('/users', [AuthController::class, 'index']);
+        Route::get('/users', [UserController::class, 'index']);
+        Route::get('/users/{id}', [UserController::class, 'show']);
     });
     Route::middleware('role:super_admin')->group(function () {
-        Route::post('/users', [AuthController::class, 'store']);
+        Route::post('/users', [UserController::class, 'store']);
+        Route::patch('/users/{id}/toggle-status', [UserController::class, 'toggleStatus']);
     });
 
     // ----------------------------------------------------------------------
