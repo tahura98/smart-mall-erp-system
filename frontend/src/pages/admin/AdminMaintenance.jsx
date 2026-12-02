@@ -1,22 +1,20 @@
 import React, { useState, useEffect } from 'react';
 import api from '../../api/axios';
-import { formatDate, formatDateTime } from '../../utils/formatters';
+import { useAuth } from '../../context/AuthContext';
+import { formatDateTime } from '../../utils/formatters';
 import {
   Wrench,
   Search,
-  Filter,
-  CheckCircle2,
-  Clock,
-  AlertTriangle,
   X,
   Edit2,
   Trash2,
-  AlertCircle,
-  Building,
 } from 'lucide-react';
 import EmptyState from '../../components/common/EmptyState';
+import ConfirmDialog from '../../components/common/ConfirmDialog';
+import ToastBanner from '../../components/common/ToastBanner';
 
 export default function AdminMaintenance() {
+  const { isSuperAdmin } = useAuth();
   const [tickets, setTickets] = useState([]);
   const [loading, setLoading] = useState(true);
   const [feedback, setFeedback] = useState(null);
@@ -33,6 +31,10 @@ export default function AdminMaintenance() {
     status: 'In Progress',
     resolution_notes: '',
   });
+
+  // Delete Confirmation
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleting, setDeleting] = useState(false);
 
   const fetchTickets = async () => {
     setLoading(true);
@@ -53,7 +55,7 @@ export default function AdminMaintenance() {
 
   const notify = (type, message) => {
     setFeedback({ type, message });
-    setTimeout(() => setFeedback(null), 4000);
+    setTimeout(() => setFeedback(null), 4500);
   };
 
   const handleOpenStatusModal = (ticket) => {
@@ -76,14 +78,19 @@ export default function AdminMaintenance() {
     }
   };
 
-  const handleDeleteTicket = async (ticket) => {
-    if (!window.confirm(`Delete ticket ${ticket.ticket_no}?`)) return;
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
     try {
-      await api.delete(`/maintenance/tickets/${ticket.id}`);
-      notify('success', `Ticket ${ticket.ticket_no} deleted.`);
+      await api.delete(`/maintenance/tickets/${deleteTarget.id}`);
+      notify('success', `Ticket ${deleteTarget.ticket_no} deleted.`);
+      setDeleteTarget(null);
       fetchTickets();
     } catch (err) {
       notify('error', err.response?.data?.message || 'Error deleting ticket.');
+      setDeleteTarget(null);
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -101,34 +108,13 @@ export default function AdminMaintenance() {
 
   return (
     <div className="space-y-6">
-      {/* Toast Feedback */}
-      {feedback && (
-        <div
-          className={`p-4 rounded-xl text-xs font-semibold flex items-center justify-between shadow-md transition-all ${
-            feedback.type === 'success'
-              ? 'bg-emerald-50 text-emerald-900 border border-emerald-200'
-              : 'bg-rose-50 text-rose-900 border border-rose-200'
-          }`}
-        >
-          <div className="flex items-center gap-2">
-            {feedback.type === 'success' ? (
-              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-            ) : (
-              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
-            )}
-            <span>{feedback.message}</span>
-          </div>
-          <button onClick={() => setFeedback(null)} className="p-1 hover:opacity-70">
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-      )}
+      <ToastBanner feedback={feedback} onDismiss={() => setFeedback(null)} />
 
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-slate-200">
         <div>
           <h2 className="text-2xl font-black text-slate-900 tracking-tight">
-            Facilities & Maintenance Desk
+            Facilities &amp; Maintenance Desk
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
             Monitor Central AC, elevators, electrical distributions, and plumbing across Total Office Center.
@@ -194,7 +180,11 @@ export default function AdminMaintenance() {
       </div>
 
       {/* Tickets Table */}
-      {filteredTickets.length === 0 ? (
+      {loading ? (
+        <div className="bg-white rounded-2xl border border-slate-200 p-16 text-center text-xs text-slate-500 font-bold uppercase tracking-wider">
+          Loading Maintenance Tickets...
+        </div>
+      ) : filteredTickets.length === 0 ? (
         <EmptyState
           icon={Wrench}
           title="No Maintenance Tickets On File"
@@ -281,13 +271,15 @@ export default function AdminMaintenance() {
                         >
                           <Edit2 className="w-3.5 h-3.5" />
                         </button>
-                        <button
-                          onClick={() => handleDeleteTicket(t)}
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50"
-                          title="Delete Ticket"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        {isSuperAdmin && (
+                          <button
+                            onClick={() => setDeleteTarget(t)}
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50"
+                            title="Delete Ticket"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -371,6 +363,22 @@ export default function AdminMaintenance() {
           </div>
         </div>
       )}
+
+      {/* CONFIRM DELETE DIALOG */}
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title="Delete Maintenance Ticket"
+        message={
+          deleteTarget
+            ? `Are you sure you want to permanently delete ticket ${deleteTarget.ticket_no}?`
+            : ''
+        }
+        confirmText="Delete Ticket"
+        variant="danger"
+        loading={deleting}
+        onConfirm={handleConfirmDelete}
+        onCancel={() => setDeleteTarget(null)}
+      />
     </div>
   );
 }

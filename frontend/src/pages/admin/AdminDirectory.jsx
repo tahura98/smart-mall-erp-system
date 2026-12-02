@@ -1,22 +1,27 @@
 import React, { useState, useEffect } from 'react';
 import api from '../../api/axios';
+import { useAuth } from '../../context/AuthContext';
 import { formatBDT, formatNumber } from '../../utils/formatters';
+import {
+  validatePositive,
+  validateNonNegative,
+  extractApiErrors,
+} from '../../utils/validators';
 import {
   Layers,
   Building,
   Plus,
   Search,
-  Filter,
   Edit2,
   Trash2,
   X,
-  CheckCircle2,
-  AlertCircle,
-  RefreshCw,
 } from 'lucide-react';
 import EmptyState from '../../components/common/EmptyState';
+import ConfirmDialog from '../../components/common/ConfirmDialog';
+import ToastBanner from '../../components/common/ToastBanner';
 
 export default function AdminDirectory() {
+  const { isSuperAdmin } = useAuth();
   const [activeTab, setActiveTab] = useState('units'); // 'units' or 'floors'
   const [units, setUnits] = useState([]);
   const [floors, setFloors] = useState([]);
@@ -32,6 +37,7 @@ export default function AdminDirectory() {
   // Modals state
   const [showUnitModal, setShowUnitModal] = useState(false);
   const [editingUnit, setEditingUnit] = useState(null);
+  const [unitErrors, setUnitErrors] = useState({});
   const [unitForm, setUnitForm] = useState({
     unit_no: '',
     floor_id: '',
@@ -44,12 +50,17 @@ export default function AdminDirectory() {
 
   const [showFloorModal, setShowFloorModal] = useState(false);
   const [editingFloor, setEditingFloor] = useState(null);
+  const [floorErrors, setFloorErrors] = useState({});
   const [floorForm, setFloorForm] = useState({
     level_name: '',
     zone_type: 'Corporate Office',
     block_code: '',
     description: '',
   });
+
+  // Delete confirmation dialog state
+  const [deleteDialog, setDeleteDialog] = useState(null); // { type: 'unit' | 'floor', target }
+  const [deleting, setDeleting] = useState(false);
 
   const fetchData = async () => {
     setLoading(true);
@@ -62,7 +73,7 @@ export default function AdminDirectory() {
       setFloors(floorsRes.data?.floors || []);
     } catch (err) {
       console.error(err);
-      setFeedback({ type: 'error', message: 'Failed to load directory records from the server.' });
+      notify('error', 'Failed to load directory records from the server.');
     } finally {
       setLoading(false);
     }
@@ -72,16 +83,16 @@ export default function AdminDirectory() {
     fetchData();
   }, []);
 
-  // Show temporary feedback toast
   const notify = (type, message) => {
     setFeedback({ type, message });
-    setTimeout(() => setFeedback(null), 4000);
+    setTimeout(() => setFeedback(null), 4500);
   };
 
   // ----------------------------------------------------
   // Unit Handlers
   // ----------------------------------------------------
   const handleOpenUnitModal = (unit = null) => {
+    setUnitErrors({});
     if (unit) {
       setEditingUnit(unit);
       setUnitForm({
@@ -110,6 +121,22 @@ export default function AdminDirectory() {
 
   const handleSaveUnit = async (e) => {
     e.preventDefault();
+    const errs = {};
+    if (!String(unitForm.unit_no || '').trim()) errs.unit_no = 'Unit number is required.';
+    if (!unitForm.floor_id) errs.floor_id = 'Floor level is required.';
+    const sizeErr = validatePositive(unitForm.size_sqft, 'Unit size (Sq. Ft.)', 1);
+    if (sizeErr) errs.size_sqft = sizeErr;
+    const rentErr = validateNonNegative(unitForm.base_rent_bdt, 'Base monthly rent', true);
+    if (rentErr) errs.base_rent_bdt = rentErr;
+    const camErr = validateNonNegative(unitForm.cam_rate_per_sqft, 'CAM rate', false);
+    if (camErr) errs.cam_rate_per_sqft = camErr;
+
+    if (Object.keys(errs).length > 0) {
+      setUnitErrors(errs);
+      notify('error', Object.values(errs)[0]);
+      return;
+    }
+
     try {
       if (editingUnit) {
         await api.put(`/units/${editingUnit.id}`, unitForm);
@@ -121,18 +148,9 @@ export default function AdminDirectory() {
       setShowUnitModal(false);
       fetchData();
     } catch (err) {
-      notify('error', err.response?.data?.message || 'Error saving unit.');
-    }
-  };
-
-  const handleDeleteUnit = async (unit) => {
-    if (!window.confirm(`Are you sure you want to delete Unit ${unit.unit_no}?`)) return;
-    try {
-      await api.delete(`/units/${unit.id}`);
-      notify('success', `Unit ${unit.unit_no} deleted.`);
-      fetchData();
-    } catch (err) {
-      notify('error', err.response?.data?.message || 'Error deleting unit.');
+      const { message, fieldErrors } = extractApiErrors(err, 'Error saving unit.');
+      setUnitErrors((prev) => ({ ...prev, ...fieldErrors }));
+      notify('error', message);
     }
   };
 
@@ -140,6 +158,7 @@ export default function AdminDirectory() {
   // Floor Handlers
   // ----------------------------------------------------
   const handleOpenFloorModal = (floor = null) => {
+    setFloorErrors({});
     if (floor) {
       setEditingFloor(floor);
       setFloorForm({
@@ -162,6 +181,13 @@ export default function AdminDirectory() {
 
   const handleSaveFloor = async (e) => {
     e.preventDefault();
+    const errs = {};
+    if (!String(floorForm.level_name || '').trim()) errs.level_name = 'Level / floor name is required.';
+    if (Object.keys(errs).length > 0) {
+      setFloorErrors(errs);
+      return;
+    }
+
     try {
       if (editingFloor) {
         await api.put(`/floors/${editingFloor.id}`, floorForm);
@@ -173,18 +199,30 @@ export default function AdminDirectory() {
       setShowFloorModal(false);
       fetchData();
     } catch (err) {
-      notify('error', err.response?.data?.message || 'Error saving floor.');
+      const { message, fieldErrors } = extractApiErrors(err, 'Error saving floor.');
+      setFloorErrors((prev) => ({ ...prev, ...fieldErrors }));
+      notify('error', message);
     }
   };
 
-  const handleDeleteFloor = async (floor) => {
-    if (!window.confirm(`Are you sure you want to delete ${floor.level_name}?`)) return;
+  const handleConfirmDelete = async () => {
+    if (!deleteDialog) return;
+    setDeleting(true);
     try {
-      await api.delete(`/floors/${floor.id}`);
-      notify('success', `Floor ${floor.level_name} deleted.`);
+      if (deleteDialog.type === 'unit') {
+        await api.delete(`/units/${deleteDialog.target.id}`);
+        notify('success', `Unit ${deleteDialog.target.unit_no} deleted.`);
+      } else {
+        await api.delete(`/floors/${deleteDialog.target.id}`);
+        notify('success', `Floor ${deleteDialog.target.level_name} deleted.`);
+      }
+      setDeleteDialog(null);
       fetchData();
     } catch (err) {
-      notify('error', err.response?.data?.message || 'Error deleting floor.');
+      notify('error', err.response?.data?.message || 'Error deleting record.');
+      setDeleteDialog(null);
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -198,47 +236,24 @@ export default function AdminDirectory() {
     return matchFloor && matchStatus && matchType && matchSearch;
   });
 
-  // Calculate live preview in unit modal
   const previewCam = (Number(unitForm.size_sqft) || 0) * (Number(unitForm.cam_rate_per_sqft) || 0);
   const previewTotal = (Number(unitForm.base_rent_bdt) || 0) + previewCam;
 
   return (
     <div className="space-y-6">
-      {/* Toast Feedback */}
-      {feedback && (
-        <div
-          className={`p-4 rounded-xl text-xs font-semibold flex items-center justify-between shadow-md transition-all ${
-            feedback.type === 'success'
-              ? 'bg-emerald-50 text-emerald-900 border border-emerald-200'
-              : 'bg-rose-50 text-rose-900 border border-rose-200'
-          }`}
-        >
-          <div className="flex items-center gap-2">
-            {feedback.type === 'success' ? (
-              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-            ) : (
-              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
-            )}
-            <span>{feedback.message}</span>
-          </div>
-          <button onClick={() => setFeedback(null)} className="p-1 hover:opacity-70">
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-      )}
+      <ToastBanner feedback={feedback} onDismiss={() => setFeedback(null)} />
 
       {/* Header and Sub-Navigation Tabs */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-slate-200">
         <div>
           <h2 className="text-2xl font-black text-slate-900 tracking-tight">
-            Space & Floor Directory
+            Space &amp; Floor Directory
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
             Configure architectural floors, blocks, retail shops, and corporate office suites.
           </p>
         </div>
 
-        {/* Tab Switcher & Action Button */}
         <div className="flex items-center gap-3">
           <div className="inline-flex p-1 bg-slate-200 rounded-xl text-xs font-bold text-slate-600">
             <button
@@ -249,7 +264,7 @@ export default function AdminDirectory() {
                   : 'hover:text-slate-900'
               }`}
             >
-              Units & Suites ({units.length})
+              Units &amp; Suites ({units.length})
             </button>
             <button
               onClick={() => setActiveTab('floors')}
@@ -259,7 +274,7 @@ export default function AdminDirectory() {
                   : 'hover:text-slate-900'
               }`}
             >
-              Floors & Zones ({floors.length})
+              Floors &amp; Zones ({floors.length})
             </button>
           </div>
 
@@ -272,12 +287,14 @@ export default function AdminDirectory() {
               <Plus className="w-4 h-4" /> Add Unit
             </button>
           ) : (
-            <button
-              onClick={() => handleOpenFloorModal()}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-amber-400 text-xs font-bold uppercase tracking-wider transition-all shadow-sm active:scale-95"
-            >
-              <Plus className="w-4 h-4" /> Add Floor
-            </button>
+            isSuperAdmin && (
+              <button
+                onClick={() => handleOpenFloorModal()}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-amber-400 text-xs font-bold uppercase tracking-wider transition-all shadow-sm active:scale-95"
+              >
+                <Plus className="w-4 h-4" /> Add Floor
+              </button>
+            )
           )}
         </div>
       </div>
@@ -285,10 +302,8 @@ export default function AdminDirectory() {
       {/* TAB 1: UNITS & SUITES */}
       {activeTab === 'units' && (
         <div className="space-y-4">
-          {/* Filters Bar */}
           <div className="p-4 bg-white rounded-2xl border border-slate-200 flex flex-wrap items-center justify-between gap-3 shadow-sm">
             <div className="flex flex-wrap items-center gap-3">
-              {/* Search */}
               <div className="relative min-w-[200px]">
                 <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
                 <input
@@ -300,7 +315,6 @@ export default function AdminDirectory() {
                 />
               </div>
 
-              {/* Floor Filter */}
               <select
                 value={filterFloor}
                 onChange={(e) => setFilterFloor(e.target.value)}
@@ -314,7 +328,6 @@ export default function AdminDirectory() {
                 ))}
               </select>
 
-              {/* Unit Type Filter */}
               <select
                 value={filterType}
                 onChange={(e) => setFilterType(e.target.value)}
@@ -326,7 +339,6 @@ export default function AdminDirectory() {
                 <option value="Kiosk">Kiosk</option>
               </select>
 
-              {/* Status Filter */}
               <select
                 value={filterStatus}
                 onChange={(e) => setFilterStatus(e.target.value)}
@@ -344,14 +356,30 @@ export default function AdminDirectory() {
             </div>
           </div>
 
-          {/* Units Table */}
-          {filteredUnits.length === 0 ? (
+          {loading ? (
+            <div className="bg-white rounded-2xl border border-slate-200 p-16 text-center text-xs text-slate-500 font-bold uppercase tracking-wider">
+              Loading Units &amp; Floor Directory...
+            </div>
+          ) : filteredUnits.length === 0 ? (
             <EmptyState
               icon={Building}
-              title="No Commercial Units Match Your Filters"
-              description="Register new retail shops or corporate office suites under your created floors."
-              actionText="Add New Unit"
-              onAction={() => handleOpenUnitModal()}
+              title="No Commercial Units Registered"
+              description={
+                floors.length === 0
+                  ? 'Add a floor first under Floors & Zones before registering commercial units.'
+                  : 'Register new retail shops or corporate office suites under your created floors.'
+              }
+              actionText={floors.length > 0 ? 'Add New Unit' : isSuperAdmin ? 'Add First Floor' : undefined}
+              onAction={
+                floors.length > 0
+                  ? () => handleOpenUnitModal()
+                  : isSuperAdmin
+                  ? () => {
+                      setActiveTab('floors');
+                      handleOpenFloorModal();
+                    }
+                  : undefined
+              }
             />
           ) : (
             <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm">
@@ -425,13 +453,15 @@ export default function AdminDirectory() {
                               >
                                 <Edit2 className="w-3.5 h-3.5" />
                               </button>
-                              <button
-                                onClick={() => handleDeleteUnit(u)}
-                                className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
-                                title="Delete Unit"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
+                              {isSuperAdmin && (
+                                <button
+                                  onClick={() => setDeleteDialog({ type: 'unit', target: u })}
+                                  className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
+                                  title="Delete Unit"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
                             </div>
                           </td>
                         </tr>
@@ -453,8 +483,8 @@ export default function AdminDirectory() {
               icon={Layers}
               title="No Complex Floors Registered"
               description="Define the levels of Total Office Center (e.g. Ground Floor, Level 1, Food Court, Basement Parking)."
-              actionText="Add Level / Floor"
-              onAction={() => handleOpenFloorModal()}
+              actionText={isSuperAdmin ? 'Add Level / Floor' : undefined}
+              onAction={isSuperAdmin ? () => handleOpenFloorModal() : undefined}
             />
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -479,22 +509,24 @@ export default function AdminDirectory() {
                         )}
                       </div>
                     </div>
-                    <div className="flex items-center gap-1">
-                      <button
-                        onClick={() => handleOpenFloorModal(fl)}
-                        className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
-                        title="Edit Floor"
-                      >
-                        <Edit2 className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        onClick={() => handleDeleteFloor(fl)}
-                        className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50"
-                        title="Delete Floor"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
+                    {isSuperAdmin && (
+                      <div className="flex items-center gap-1">
+                        <button
+                          onClick={() => handleOpenFloorModal(fl)}
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+                          title="Edit Floor"
+                        >
+                          <Edit2 className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          onClick={() => setDeleteDialog({ type: 'floor', target: fl })}
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50"
+                          title="Delete Floor"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
                   </div>
 
                   <p className="text-xs text-slate-500 mb-4 min-h-[32px]">
@@ -503,12 +535,8 @@ export default function AdminDirectory() {
 
                   <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-600 font-semibold">
                     <span>Total Units: <strong>{fl.units_count || 0}</strong></span>
-                    <span className="text-emerald-600">
-                      {fl.occupied_units_count || 0} Occupied
-                    </span>
-                    <span className="text-amber-600">
-                      {fl.vacant_units_count || 0} Vacant
-                    </span>
+                    <span className="text-emerald-600">{fl.occupied_units_count || 0} Occupied</span>
+                    <span className="text-amber-600">{fl.vacant_units_count || 0} Vacant</span>
                   </div>
                 </div>
               ))}
@@ -533,7 +561,7 @@ export default function AdminDirectory() {
               </button>
             </div>
 
-            <form onSubmit={handleSaveUnit} className="p-6 space-y-4 text-xs">
+            <form onSubmit={handleSaveUnit} noValidate className="p-6 space-y-4 text-xs">
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="font-bold text-slate-700 block mb-1">Unit Number *</label>
@@ -542,9 +570,17 @@ export default function AdminDirectory() {
                     required
                     placeholder="e.g. Suite-302 / Shop-G05"
                     value={unitForm.unit_no}
-                    onChange={(e) => setUnitForm({ ...unitForm, unit_no: e.target.value })}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-slate-900 font-mono font-bold focus:ring-2 focus:ring-amber-500 focus:outline-none"
+                    onChange={(e) => {
+                      setUnitForm({ ...unitForm, unit_no: e.target.value });
+                      setUnitErrors((p) => ({ ...p, unit_no: undefined }));
+                    }}
+                    className={`w-full px-3 py-2 bg-slate-50 border rounded-xl text-slate-900 font-mono font-bold focus:ring-2 focus:ring-amber-500 focus:outline-none ${
+                      unitErrors.unit_no ? 'border-rose-500' : 'border-slate-200'
+                    }`}
                   />
+                  {unitErrors.unit_no && (
+                    <p className="text-[10px] text-rose-600 font-semibold mt-1">{unitErrors.unit_no}</p>
+                  )}
                 </div>
 
                 <div>
@@ -553,7 +589,9 @@ export default function AdminDirectory() {
                     required
                     value={unitForm.floor_id}
                     onChange={(e) => setUnitForm({ ...unitForm, floor_id: e.target.value })}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-slate-900 focus:ring-2 focus:ring-amber-500 focus:outline-none"
+                    className={`w-full px-3 py-2 bg-slate-50 border rounded-xl text-slate-900 focus:ring-2 focus:ring-amber-500 focus:outline-none ${
+                      unitErrors.floor_id ? 'border-rose-500' : 'border-slate-200'
+                    }`}
                   >
                     <option value="">Select Level</option>
                     {floors.map((f) => (
@@ -562,6 +600,9 @@ export default function AdminDirectory() {
                       </option>
                     ))}
                   </select>
+                  {unitErrors.floor_id && (
+                    <p className="text-[10px] text-rose-600 font-semibold mt-1">{unitErrors.floor_id}</p>
+                  )}
                 </div>
               </div>
 
@@ -588,9 +629,18 @@ export default function AdminDirectory() {
                     required
                     placeholder="e.g. 1200"
                     value={unitForm.size_sqft}
-                    onChange={(e) => setUnitForm({ ...unitForm, size_sqft: e.target.value })}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-slate-900 focus:ring-2 focus:ring-amber-500 focus:outline-none"
+                    onChange={(e) => {
+                      setUnitForm({ ...unitForm, size_sqft: e.target.value });
+                      const err = validatePositive(e.target.value, 'Unit size (Sq. Ft.)', 1);
+                      setUnitErrors((p) => ({ ...p, size_sqft: err || undefined }));
+                    }}
+                    className={`w-full px-3 py-2 bg-slate-50 border rounded-xl text-slate-900 focus:ring-2 focus:ring-amber-500 focus:outline-none ${
+                      unitErrors.size_sqft ? 'border-rose-500' : 'border-slate-200'
+                    }`}
                   />
+                  {unitErrors.size_sqft && (
+                    <p className="text-[10px] text-rose-600 font-semibold mt-1">{unitErrors.size_sqft}</p>
+                  )}
                 </div>
               </div>
 
@@ -604,9 +654,18 @@ export default function AdminDirectory() {
                     required
                     placeholder="e.g. 85000"
                     value={unitForm.base_rent_bdt}
-                    onChange={(e) => setUnitForm({ ...unitForm, base_rent_bdt: e.target.value })}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-slate-900 focus:ring-2 focus:ring-amber-500 focus:outline-none font-bold"
+                    onChange={(e) => {
+                      setUnitForm({ ...unitForm, base_rent_bdt: e.target.value });
+                      const err = validateNonNegative(e.target.value, 'Base monthly rent', true);
+                      setUnitErrors((p) => ({ ...p, base_rent_bdt: err || undefined }));
+                    }}
+                    className={`w-full px-3 py-2 bg-slate-50 border rounded-xl text-slate-900 focus:ring-2 focus:ring-amber-500 focus:outline-none font-bold ${
+                      unitErrors.base_rent_bdt ? 'border-rose-500' : 'border-slate-200'
+                    }`}
                   />
+                  {unitErrors.base_rent_bdt && (
+                    <p className="text-[10px] text-rose-600 font-semibold mt-1">{unitErrors.base_rent_bdt}</p>
+                  )}
                 </div>
 
                 <div>
@@ -617,9 +676,18 @@ export default function AdminDirectory() {
                     min="0"
                     placeholder="Standard 15.00"
                     value={unitForm.cam_rate_per_sqft}
-                    onChange={(e) => setUnitForm({ ...unitForm, cam_rate_per_sqft: e.target.value })}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-slate-900 focus:ring-2 focus:ring-amber-500 focus:outline-none"
+                    onChange={(e) => {
+                      setUnitForm({ ...unitForm, cam_rate_per_sqft: e.target.value });
+                      const err = validateNonNegative(e.target.value, 'CAM rate', false);
+                      setUnitErrors((p) => ({ ...p, cam_rate_per_sqft: err || undefined }));
+                    }}
+                    className={`w-full px-3 py-2 bg-slate-50 border rounded-xl text-slate-900 focus:ring-2 focus:ring-amber-500 focus:outline-none ${
+                      unitErrors.cam_rate_per_sqft ? 'border-rose-500' : 'border-slate-200'
+                    }`}
                   />
+                  {unitErrors.cam_rate_per_sqft && (
+                    <p className="text-[10px] text-rose-600 font-semibold mt-1">{unitErrors.cam_rate_per_sqft}</p>
+                  )}
                 </div>
               </div>
 
@@ -636,7 +704,6 @@ export default function AdminDirectory() {
                 </select>
               </div>
 
-              {/* Dynamic Live Financial Breakdown Preview */}
               <div className="p-3 bg-amber-50/70 border border-amber-200 rounded-xl space-y-1 text-[11px] text-amber-900">
                 <div className="flex justify-between">
                   <span>Calculated Monthly CAM Charge:</span>
@@ -684,7 +751,7 @@ export default function AdminDirectory() {
               </button>
             </div>
 
-            <form onSubmit={handleSaveFloor} className="p-6 space-y-4 text-xs">
+            <form onSubmit={handleSaveFloor} noValidate className="p-6 space-y-4 text-xs">
               <div>
                 <label className="font-bold text-slate-700 block mb-1">Level / Floor Name *</label>
                 <input
@@ -692,9 +759,17 @@ export default function AdminDirectory() {
                   required
                   placeholder="e.g. Ground Floor, Level 1, Basement 1"
                   value={floorForm.level_name}
-                  onChange={(e) => setFloorForm({ ...floorForm, level_name: e.target.value })}
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-slate-900 font-semibold focus:ring-2 focus:ring-amber-500 focus:outline-none"
+                  onChange={(e) => {
+                    setFloorForm({ ...floorForm, level_name: e.target.value });
+                    setFloorErrors((p) => ({ ...p, level_name: undefined }));
+                  }}
+                  className={`w-full px-3 py-2 bg-slate-50 border rounded-xl text-slate-900 font-semibold focus:ring-2 focus:ring-amber-500 focus:outline-none ${
+                    floorErrors.level_name ? 'border-rose-500' : 'border-slate-200'
+                  }`}
                 />
+                {floorErrors.level_name && (
+                  <p className="text-[10px] text-rose-600 font-semibold mt-1">{floorErrors.level_name}</p>
+                )}
               </div>
 
               <div className="grid grid-cols-2 gap-3">
@@ -755,6 +830,24 @@ export default function AdminDirectory() {
           </div>
         </div>
       )}
+
+      {/* CONFIRM DELETE DIALOG */}
+      <ConfirmDialog
+        open={Boolean(deleteDialog)}
+        title={deleteDialog?.type === 'unit' ? 'Delete Commercial Unit' : 'Delete Complex Floor'}
+        message={
+          deleteDialog?.type === 'unit'
+            ? `Are you sure you want to delete Unit ${deleteDialog.target.unit_no}? Units with active leases cannot be deleted.`
+            : deleteDialog
+            ? `Are you sure you want to delete ${deleteDialog.target.level_name}? Floors with registered units or active leases cannot be deleted.`
+            : ''
+        }
+        confirmText="Delete Permanently"
+        variant="danger"
+        loading={deleting}
+        onConfirm={handleConfirmDelete}
+        onCancel={() => setDeleteDialog(null)}
+      />
     </div>
   );
 }

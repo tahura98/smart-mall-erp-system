@@ -3,6 +3,7 @@ import Header from '../../components/common/Header';
 import api from '../../api/axios';
 import { useAuth } from '../../context/AuthContext';
 import { formatBDT, formatDate, formatDateTime } from '../../utils/formatters';
+import { extractApiErrors } from '../../utils/validators';
 import {
   Building2,
   FileText,
@@ -10,31 +11,33 @@ import {
   Printer,
   Plus,
   X,
-  CheckCircle2,
-  AlertCircle,
-  Clock,
-  Phone,
   ShieldCheck,
-  Zap,
+  FileCheck,
 } from 'lucide-react';
 import EmptyState from '../../components/common/EmptyState';
+import ToastBanner from '../../components/common/ToastBanner';
 import InvoicePrintModal from '../../components/common/InvoicePrintModal';
+import LeaseAgreementModal from '../../components/agreements/LeaseAgreementModal';
 
 export default function TenantDashboard() {
   const { user } = useAuth();
   const [activeTab, setActiveTab] = useState('unit'); // 'unit', 'invoices', 'tickets'
 
   const [dashboardData, setDashboardData] = useState(null);
+  const [leases, setLeases] = useState([]);
   const [invoices, setInvoices] = useState([]);
   const [tickets, setTickets] = useState([]);
   const [loading, setLoading] = useState(true);
   const [feedback, setFeedback] = useState(null);
 
-  // Print Invoice Modal
+  // Print Modals
   const [activePrintInvoice, setActivePrintInvoice] = useState(null);
+  const [activeAgreementLease, setActiveAgreementLease] = useState(null);
 
   // Submit Ticket Modal
   const [showTicketModal, setShowTicketModal] = useState(false);
+  const [submittingTicket, setSubmittingTicket] = useState(false);
+  const [ticketErrors, setTicketErrors] = useState({});
   const [ticketForm, setTicketForm] = useState({
     unit_id: '',
     issue_category: 'Central AC',
@@ -45,12 +48,14 @@ export default function TenantDashboard() {
   const fetchData = async () => {
     setLoading(true);
     try {
-      const [dashRes, invRes, tktRes] = await Promise.all([
+      const [dashRes, leasesRes, invRes, tktRes] = await Promise.all([
         api.get('/dashboard/stats'),
+        api.get('/leases'),
         api.get('/invoices'),
         api.get('/maintenance/tickets'),
       ]);
       setDashboardData(dashRes.data?.data || null);
+      setLeases(leasesRes.data?.leases?.data || leasesRes.data?.leases || []);
       setInvoices(invRes.data?.invoices?.data || invRes.data?.invoices || []);
       setTickets(tktRes.data?.tickets?.data || tktRes.data?.tickets || []);
     } catch (err) {
@@ -67,13 +72,17 @@ export default function TenantDashboard() {
 
   const notify = (type, message) => {
     setFeedback({ type, message });
-    setTimeout(() => setFeedback(null), 4000);
+    setTimeout(() => setFeedback(null), 4500);
   };
 
+  const activeLeases = dashboardData?.active_units || [];
+  const primaryLease = activeLeases[0] || leases[0] || null;
+  const totalDue = dashboardData?.total_due_bdt || 0;
+
   const handleOpenTicketModal = () => {
-    const activeLease = dashboardData?.active_units?.[0];
+    setTicketErrors({});
     setTicketForm({
-      unit_id: activeLease?.unit_id || '',
+      unit_id: primaryLease?.unit_id || '',
       issue_category: 'Central AC',
       priority: 'Medium',
       description: '',
@@ -83,6 +92,16 @@ export default function TenantDashboard() {
 
   const handleSubmitTicket = async (e) => {
     e.preventDefault();
+    const errs = {};
+    if (!ticketForm.description.trim() || ticketForm.description.trim().length < 5) {
+      errs.description = 'Please enter at least 5 characters describing the issue.';
+    }
+    if (Object.keys(errs).length > 0) {
+      setTicketErrors(errs);
+      return;
+    }
+
+    setSubmittingTicket(true);
     try {
       const res = await api.post('/maintenance/tickets', ticketForm);
       notify('success', `Ticket ${res.data?.ticket?.ticket_no} submitted to facility engineers.`);
@@ -90,41 +109,24 @@ export default function TenantDashboard() {
       fetchData();
       setActiveTab('tickets');
     } catch (err) {
-      notify('error', err.response?.data?.message || 'Failed to submit maintenance ticket.');
+      const { message, fieldErrors } = extractApiErrors(err, 'Failed to submit maintenance ticket.');
+      setTicketErrors(fieldErrors);
+      notify('error', message);
+    } finally {
+      setSubmittingTicket(false);
     }
   };
 
-  const activeLeases = dashboardData?.active_units || [];
-  const primaryLease = activeLeases[0] || null;
-  const totalDue = dashboardData?.total_due_bdt || 0;
-
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col font-sans">
-      <Header currentSection="tenant" />
+      <div className="print:hidden">
+        <Header currentSection="tenant" />
+      </div>
 
-      <div className="max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-6 flex-1 flex flex-col">
-        {/* Toast Feedback */}
-        {feedback && (
-          <div
-            className={`p-4 rounded-xl text-xs font-semibold flex items-center justify-between mb-4 shadow-md transition-all ${
-              feedback.type === 'success'
-                ? 'bg-emerald-50 text-emerald-900 border border-emerald-200'
-                : 'bg-rose-50 text-rose-900 border border-rose-200'
-            }`}
-          >
-            <div className="flex items-center gap-2">
-              {feedback.type === 'success' ? (
-                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-              ) : (
-                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
-              )}
-              <span>{feedback.message}</span>
-            </div>
-            <button onClick={() => setFeedback(null)} className="p-1 hover:opacity-70">
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-        )}
+      <div className="max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-6 flex-1 flex flex-col print:hidden">
+        <div className="mb-4">
+          <ToastBanner feedback={feedback} onDismiss={() => setFeedback(null)} />
+        </div>
 
         {/* Tenant Welcome & Summary Banner */}
         <div className="bg-slate-900 text-white rounded-2xl p-6 sm:p-8 mb-6 border border-slate-800 shadow-xl relative overflow-hidden">
@@ -137,8 +139,19 @@ export default function TenantDashboard() {
                 {primaryLease?.company_or_shop_name || user?.name || 'Valued Commercial Tenant'}
               </h2>
               <p className="text-xs text-slate-400 mt-1 max-w-lg leading-relaxed">
-                Total Office Center • Unit {primaryLease?.unit?.unit_no || 'Assigned Commercial Space'} • Agreement #{primaryLease?.agreement_no || 'TOC-CONFIRMED'}
+                Total Office Center &bull; Unit {primaryLease?.unit?.unit_no || 'Assigned Commercial Space'} &bull; Agreement #{primaryLease?.agreement_no || 'TOC-CONFIRMED'}
               </p>
+
+              {primaryLease && (
+                <button
+                  type="button"
+                  onClick={() => setActiveAgreementLease(primaryLease)}
+                  className="mt-4 inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-xs uppercase tracking-wider transition-all shadow-md active:scale-95"
+                >
+                  <Printer className="w-4 h-4" />
+                  View / Print Official Lease Agreement
+                </button>
+              )}
             </div>
 
             <div className="bg-slate-800/90 border border-slate-700/80 rounded-xl p-4 min-w-[220px] text-right">
@@ -156,166 +169,253 @@ export default function TenantDashboard() {
         </div>
 
         {/* Navigation Tabs Bar */}
-        <div className="bg-white rounded-2xl border border-slate-200/90 p-1.5 mb-6 shadow-sm flex items-center gap-1">
+        <div className="bg-white rounded-2xl border border-slate-200/90 p-1.5 mb-6 shadow-sm flex items-center gap-1 overflow-x-auto">
           <button
             onClick={() => setActiveTab('unit')}
-            className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold transition-all ${
+            className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap ${
               activeTab === 'unit'
                 ? 'bg-slate-900 text-amber-400 shadow-md'
                 : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
             }`}
           >
             <Building2 className="w-4 h-4" />
-            <span>My Commercial Unit</span>
+            <span>My Unit &amp; Lease Agreement</span>
           </button>
 
           <button
             onClick={() => setActiveTab('invoices')}
-            className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold transition-all ${
+            className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap ${
               activeTab === 'invoices'
                 ? 'bg-slate-900 text-amber-400 shadow-md'
                 : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
             }`}
           >
             <FileText className="w-4 h-4" />
-            <span>Invoices & Money Receipts ({invoices.length})</span>
+            <span>Invoices &amp; Money Receipts ({invoices.length})</span>
           </button>
 
           <button
             onClick={() => setActiveTab('tickets')}
-            className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold transition-all ${
+            className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap ${
               activeTab === 'tickets'
                 ? 'bg-slate-900 text-amber-400 shadow-md'
                 : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
             }`}
           >
             <Wrench className="w-4 h-4" />
-            <span>Maintenance & AC Requests ({tickets.length})</span>
+            <span>Maintenance &amp; AC Requests ({tickets.length})</span>
           </button>
         </div>
 
-        {/* TAB 1: MY COMMERCIAL UNIT */}
+        {/* TAB 1: MY COMMERCIAL UNIT & LEASE AGREEMENT */}
         {activeTab === 'unit' && (
           <div className="space-y-6">
-            {!primaryLease ? (
+            {loading ? (
+              <div className="bg-white rounded-2xl border border-slate-200 p-16 text-center text-xs text-slate-500 font-bold uppercase tracking-wider">
+                Loading Commercial Lease &amp; Space Specs...
+              </div>
+            ) : !primaryLease ? (
               <EmptyState
                 icon={Building2}
                 title="No Active Tenancy Lease Associated"
                 description="Your account is not currently bound to an active demised space in Total Office Center. Please contact complex management."
               />
             ) : (
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-                {/* Space Specs */}
-                <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-6">
-                  <div>
-                    <h3 className="text-base font-extrabold text-slate-900 tracking-tight">
-                      Demised Space Specifications
+              <>
+                <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                  {/* Space Specs */}
+                  <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-6">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div>
+                        <h3 className="text-base font-extrabold text-slate-900 tracking-tight">
+                          Demised Space Specifications
+                        </h3>
+                        <p className="text-xs text-slate-500 mt-0.5">
+                          Architectural zoning, floor area, and monthly lease schedule.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setActiveAgreementLease(primaryLease)}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-amber-400 font-bold text-xs uppercase tracking-wider shadow-sm"
+                      >
+                        <FileCheck className="w-3.5 h-3.5" />
+                        View / Print Agreement
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
+                        <span className="text-[10px] uppercase font-bold text-slate-400 block mb-1">
+                          Assigned Unit &amp; Type
+                        </span>
+                        <p className="text-lg font-black text-slate-900">
+                          Unit {primaryLease.unit?.unit_no}
+                        </p>
+                        <p className="text-xs text-slate-600 mt-0.5">
+                          {primaryLease.unit?.unit_type} &bull; {primaryLease.unit?.floor?.level_name} ({primaryLease.unit?.floor?.zone_type})
+                        </p>
+                      </div>
+
+                      <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
+                        <span className="text-[10px] uppercase font-bold text-slate-400 block mb-1">
+                          Floor Area &amp; CAM Rate
+                        </span>
+                        <p className="text-lg font-black text-slate-900">
+                          {Number(primaryLease.unit?.size_sqft || 0).toLocaleString()} Sq. Ft.
+                        </p>
+                        <p className="text-xs text-slate-600 mt-0.5">
+                          CAM Rate: ৳{primaryLease.unit?.cam_rate_per_sqft ?? 15}/sqft/month
+                        </p>
+                      </div>
+
+                      <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
+                        <span className="text-[10px] uppercase font-bold text-slate-400 block mb-1">
+                          Base Monthly Rent
+                        </span>
+                        <p className="text-lg font-black text-slate-900">
+                          {formatBDT(primaryLease.unit?.base_rent_bdt)}
+                        </p>
+                        <p className="text-xs text-slate-500 mt-0.5">Excludes CAM &amp; sub-meter electricity</p>
+                      </div>
+
+                      <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
+                        <span className="text-[10px] uppercase font-bold text-slate-400 block mb-1">
+                          Security Deposit Held
+                        </span>
+                        <p className="text-lg font-black text-amber-800">
+                          {formatBDT(primaryLease.security_deposit_bdt)}
+                        </p>
+                        <p className="text-xs text-slate-500 mt-0.5">
+                          Advance Rent: {formatBDT(primaryLease.advance_rent_bdt)}
+                        </p>
+                      </div>
+                    </div>
+
+                    {/* Legal Registration */}
+                    <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2 text-xs">
+                      <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
+                        Bangladeshi Commercial Compliance
+                      </span>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-slate-800">
+                        <div>
+                          <span className="text-slate-500">Trade License No:</span>
+                          <p className="font-mono font-bold">{primaryLease.trade_license_no}</p>
+                        </div>
+                        <div>
+                          <span className="text-slate-500">12-Digit e-TIN:</span>
+                          <p className="font-mono font-bold">{primaryLease.tin_no}</p>
+                        </div>
+                        <div>
+                          <span className="text-slate-500">Registered Phone:</span>
+                          <p className="font-mono font-bold">{primaryLease.phone_bd}</p>
+                        </div>
+                        <div>
+                          <span className="text-slate-500">Contract Tenure:</span>
+                          <p className="font-bold">
+                            {formatDate(primaryLease.start_date)} → {formatDate(primaryLease.end_date)}
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Quick Remittance Instructions */}
+                  <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-4">
+                    <h3 className="text-base font-extrabold text-slate-900 tracking-tight flex items-center gap-2">
+                      <ShieldCheck className="w-5 h-5 text-amber-500" />
+                      Billing &amp; Remittance Guidelines
                     </h3>
-                    <p className="text-xs text-slate-500 mt-0.5">
-                      Architectural zoning, floor area, and monthly lease schedule.
+                    <p className="text-xs text-slate-600 leading-relaxed">
+                      Total Office Center issues monthly utility &amp; rent statements on the 1st of every month. Payments are due by the 10th.
                     </p>
-                  </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
-                      <span className="text-[10px] uppercase font-bold text-slate-400 block mb-1">
-                        Assigned Unit & Type
-                      </span>
-                      <p className="text-lg font-black text-slate-900">
-                        Unit {primaryLease.unit?.unit_no}
-                      </p>
-                      <p className="text-xs text-slate-600 mt-0.5">
-                        {primaryLease.unit?.unit_type} • {primaryLease.unit?.floor?.level_name} ({primaryLease.unit?.floor?.zone_type})
-                      </p>
+                    <div className="p-4 rounded-xl bg-amber-50/70 border border-amber-200 space-y-2 text-xs text-amber-950">
+                      <span className="font-bold block">Accepted Payment Channels:</span>
+                      <ul className="space-y-1 list-disc list-inside">
+                        <li><strong>bKash Corporate:</strong> Merchant # 01700-000000 (Counter Ref: Unit No)</li>
+                        <li><strong>Bank Transfer / BEFTN / NPSB:</strong> Prime Bank Ltd, Gulshan Branch</li>
+                        <li><strong>Accounts Counter:</strong> Cash or Pay Order at Level 2 Accounts Office</li>
+                      </ul>
                     </div>
 
-                    <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
-                      <span className="text-[10px] uppercase font-bold text-slate-400 block mb-1">
-                        Floor Area & Space
-                      </span>
-                      <p className="text-lg font-black text-slate-900">
-                        {Number(primaryLease.unit?.size_sqft).toLocaleString()} Sq. Ft.
-                      </p>
-                      <p className="text-xs text-slate-600 mt-0.5">
-                        CAM Rate: ৳{primaryLease.unit?.cam_rate_per_sqft}/sqft/month
-                      </p>
-                    </div>
-
-                    <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
-                      <span className="text-[10px] uppercase font-bold text-slate-400 block mb-1">
-                        Base Monthly Rent
-                      </span>
-                      <p className="text-lg font-black text-slate-900">
-                        {formatBDT(primaryLease.unit?.base_rent_bdt)}
-                      </p>
-                      <p className="text-xs text-slate-500 mt-0.5">Excludes CAM & sub-meter electricity</p>
-                    </div>
-
-                    <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
-                      <span className="text-[10px] uppercase font-bold text-slate-400 block mb-1">
-                        Security Deposit Held
-                      </span>
-                      <p className="text-lg font-black text-amber-800">
-                        {formatBDT(primaryLease.security_deposit_bdt)}
-                      </p>
-                      <p className="text-xs text-slate-500 mt-0.5">Advance Rent: {formatBDT(primaryLease.advance_rent_bdt)}</p>
-                    </div>
-                  </div>
-
-                  {/* Legal Registration */}
-                  <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2 text-xs">
-                    <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
-                      Bangladeshi Commercial Compliance
-                    </span>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-slate-800">
-                      <div>
-                        <span className="text-slate-500">Trade License No:</span>
-                        <p className="font-mono font-bold">{primaryLease.trade_license_no}</p>
-                      </div>
-                      <div>
-                        <span className="text-slate-500">12-Digit e-TIN:</span>
-                        <p className="font-mono font-bold">{primaryLease.tin_no}</p>
-                      </div>
-                      <div>
-                        <span className="text-slate-500">Registered Phone:</span>
-                        <p className="font-mono font-bold">{primaryLease.phone_bd}</p>
-                      </div>
-                      <div>
-                        <span className="text-slate-500">Contract Tenure:</span>
-                        <p className="font-bold">{formatDate(primaryLease.start_date)} → {formatDate(primaryLease.end_date)}</p>
-                      </div>
-                    </div>
+                    <button
+                      onClick={handleOpenTicketModal}
+                      className="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-amber-400 font-bold text-xs uppercase tracking-wider transition-all flex items-center justify-center gap-2"
+                    >
+                      <Wrench className="w-4 h-4" />
+                      Report Maintenance Issue
+                    </button>
                   </div>
                 </div>
 
-                {/* Quick Remittance Instructions */}
-                <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-4">
-                  <h3 className="text-base font-extrabold text-slate-900 tracking-tight flex items-center gap-2">
-                    <ShieldCheck className="w-5 h-5 text-amber-500" />
-                    Billing & Remittance Guidelines
-                  </h3>
-                  <p className="text-xs text-slate-600 leading-relaxed">
-                    Total Office Center issues monthly utility & rent statements on the 1st of every month. Payments are due by the 10th.
-                  </p>
-
-                  <div className="p-4 rounded-xl bg-amber-50/70 border border-amber-200 space-y-2 text-xs text-amber-950">
-                    <span className="font-bold block">Accepted Payment Channels:</span>
-                    <ul className="space-y-1 list-disc list-inside">
-                      <li><strong>bKash Corporate:</strong> Merchant # 01700-000000 (Counter Ref: Unit No)</li>
-                      <li><strong>Bank Transfer / BEFTN / NPSB:</strong> Prime Bank Ltd, Gulshan Branch</li>
-                      <li><strong>Accounts Counter:</strong> Cash or Pay Order at Level 2 Accounts Office</li>
-                    </ul>
+                {/* All My Lease Agreements Table */}
+                {leases.length > 0 && (
+                  <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm">
+                    <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
+                      <div>
+                        <h3 className="text-sm font-extrabold text-slate-900 uppercase tracking-wider">
+                          My Commercial Lease Agreements ({leases.length})
+                        </h3>
+                        <p className="text-[11px] text-slate-500">
+                          Official executed contracts associated with your tenant account.
+                        </p>
+                      </div>
+                    </div>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left text-xs border-collapse">
+                        <thead>
+                          <tr className="bg-slate-900 text-white font-bold uppercase tracking-wider">
+                            <th className="py-3 px-4">Agreement No</th>
+                            <th className="py-3 px-4">Unit &amp; Floor</th>
+                            <th className="py-3 px-4">e-TIN / Trade License</th>
+                            <th className="py-3 px-4">Tenure</th>
+                            <th className="py-3 px-4 text-center">Status</th>
+                            <th className="py-3 px-4 text-right">Official Document</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {leases.map((l) => (
+                            <tr key={l.id} className="hover:bg-slate-50">
+                              <td className="py-3 px-4 font-mono font-bold text-slate-900">
+                                {l.agreement_no}
+                              </td>
+                              <td className="py-3 px-4">
+                                <span className="font-bold text-slate-800">Unit {l.unit?.unit_no}</span>
+                                <span className="block text-[10px] text-slate-500">
+                                  {l.unit?.floor?.level_name} &bull; {l.unit?.size_sqft} sqft
+                                </span>
+                              </td>
+                              <td className="py-3 px-4 font-mono text-[11px]">
+                                <div>e-TIN: {l.tin_no}</div>
+                                <div className="text-slate-500">{l.trade_license_no}</div>
+                              </td>
+                              <td className="py-3 px-4 text-[11px]">
+                                {formatDate(l.start_date)} → {formatDate(l.end_date)}
+                              </td>
+                              <td className="py-3 px-4 text-center">
+                                <span className="inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase bg-emerald-100 text-emerald-800">
+                                  {l.status}
+                                </span>
+                              </td>
+                              <td className="py-3 px-4 text-right">
+                                <button
+                                  type="button"
+                                  onClick={() => setActiveAgreementLease(l)}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-amber-400 font-bold text-[11px] transition-all shadow-sm"
+                                >
+                                  <Printer className="w-3.5 h-3.5" />
+                                  View / Print Agreement
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
                   </div>
-
-                  <button
-                    onClick={handleOpenTicketModal}
-                    className="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-amber-400 font-bold text-xs uppercase tracking-wider transition-all flex items-center justify-center gap-2"
-                  >
-                    <Wrench className="w-4 h-4" />
-                    Report Maintenance Issue
-                  </button>
-                </div>
-              </div>
+                )}
+              </>
             )}
           </div>
         )}
@@ -495,12 +595,11 @@ export default function TenantDashboard() {
             )}
           </div>
         )}
-
       </div>
 
       {/* SUBMIT TICKET MODAL */}
       {showTicketModal && (
-        <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4 print:hidden">
           <div className="relative w-full max-w-md bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden my-6">
             <div className="flex items-center justify-between px-6 py-4 bg-slate-900 text-white border-b border-slate-800">
               <h3 className="text-sm font-bold tracking-wider uppercase text-slate-100 flex items-center gap-2">
@@ -515,7 +614,7 @@ export default function TenantDashboard() {
               </button>
             </div>
 
-            <form onSubmit={handleSubmitTicket} className="p-6 space-y-4 text-xs">
+            <form onSubmit={handleSubmitTicket} noValidate className="p-6 space-y-4 text-xs">
               <div>
                 <label className="font-bold text-slate-700 block mb-1">Issue Category *</label>
                 <select
@@ -528,7 +627,7 @@ export default function TenantDashboard() {
                   <option value="Electrical">Electrical Distribution / Lighting</option>
                   <option value="Plumbing">Plumbing / Sanitation</option>
                   <option value="Elevator">Elevator / Escalator Access</option>
-                  <option value="Security">Security & Access Control</option>
+                  <option value="Security">Security &amp; Access Control</option>
                 </select>
               </div>
 
@@ -553,9 +652,17 @@ export default function TenantDashboard() {
                   required
                   placeholder="Describe the problem, location in your unit, or abnormal sound/smell..."
                   value={ticketForm.description}
-                  onChange={(e) => setTicketForm({ ...ticketForm, description: e.target.value })}
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-slate-900 focus:ring-2 focus:ring-amber-500 focus:outline-none"
+                  onChange={(e) => {
+                    setTicketForm({ ...ticketForm, description: e.target.value });
+                    if (ticketErrors.description) setTicketErrors({});
+                  }}
+                  className={`w-full px-3 py-2 bg-slate-50 border rounded-xl text-slate-900 focus:ring-2 focus:ring-amber-500 focus:outline-none ${
+                    ticketErrors.description ? 'border-rose-500 bg-rose-50/40' : 'border-slate-200'
+                  }`}
                 />
+                {ticketErrors.description && (
+                  <p className="text-[10px] font-semibold text-rose-600 mt-1">{ticketErrors.description}</p>
+                )}
               </div>
 
               <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-200">
@@ -568,9 +675,10 @@ export default function TenantDashboard() {
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-amber-400 font-bold uppercase tracking-wider"
+                  disabled={submittingTicket}
+                  className="px-5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-amber-400 font-bold uppercase tracking-wider"
                 >
-                  Submit Request
+                  {submittingTicket ? 'Submitting...' : 'Submit Request'}
                 </button>
               </div>
             </form>
@@ -583,6 +691,14 @@ export default function TenantDashboard() {
         <InvoicePrintModal
           invoice={activePrintInvoice}
           onClose={() => setActivePrintInvoice(null)}
+        />
+      )}
+
+      {/* OFFICIAL LEASE AGREEMENT MODAL */}
+      {activeAgreementLease && (
+        <LeaseAgreementModal
+          lease={activeAgreementLease}
+          onClose={() => setActiveAgreementLease(null)}
         />
       )}
     </div>

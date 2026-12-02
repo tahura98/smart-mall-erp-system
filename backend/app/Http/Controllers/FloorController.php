@@ -2,10 +2,11 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Requests\StoreFloorRequest;
+use App\Http\Requests\UpdateFloorRequest;
 use App\Models\Floor;
+use App\Models\Lease;
 use Illuminate\Http\JsonResponse;
-use Illuminate\Http\Request;
-use Illuminate\Validation\Rule;
 
 class FloorController extends Controller
 {
@@ -30,25 +31,9 @@ class FloorController extends Controller
         ]);
     }
 
-    
-    public function store(Request $request): JsonResponse
+    public function store(StoreFloorRequest $request): JsonResponse
     {
-        $validated = $request->validate([
-            'level_name' => 'required|string|max:100',
-            'zone_type' => 'required|in:Shopping Mall,Food Court,Corporate Office,Basement Parking,Rooftop Lounge',
-            'block_code' => [
-                'nullable',
-                'string',
-                'max:50',
-                Rule::unique('floors')->where(function ($query) use ($request) {
-                    return $query->where('level_name', $request->level_name)
-                                 ->where('block_code', $request->block_code);
-                }),
-            ],
-            'description' => 'nullable|string',
-        ]);
-
-        $floor = Floor::create($validated);
+        $floor = Floor::create($request->validated());
 
         return response()->json([
             'success' => true,
@@ -57,7 +42,6 @@ class FloorController extends Controller
         ], 201);
     }
 
-    
     public function show(int $id): JsonResponse
     {
         $floor = Floor::with(['units.activeLease'])->findOrFail($id);
@@ -68,28 +52,10 @@ class FloorController extends Controller
         ]);
     }
 
-    
-    public function update(Request $request, int $id): JsonResponse
+    public function update(UpdateFloorRequest $request, int $id): JsonResponse
     {
         $floor = Floor::findOrFail($id);
-
-        $validated = $request->validate([
-            'level_name' => 'required|string|max:100',
-            'zone_type' => 'required|in:Shopping Mall,Food Court,Corporate Office,Basement Parking,Rooftop Lounge',
-            'block_code' => [
-                'nullable',
-                'string',
-                'max:50',
-                Rule::unique('floors')->where(function ($query) use ($request, $floor) {
-                    return $query->where('level_name', $request->level_name)
-                                 ->where('block_code', $request->block_code)
-                                 ->where('id', '!=', $floor->id);
-                }),
-            ],
-            'description' => 'nullable|string',
-        ]);
-
-        $floor->update($validated);
+        $floor->update($request->validated());
 
         return response()->json([
             'success' => true,
@@ -98,15 +64,25 @@ class FloorController extends Controller
         ]);
     }
 
-    
     public function destroy(int $id): JsonResponse
     {
         $floor = Floor::withCount('units')->findOrFail($id);
 
+        $hasActiveLeases = Lease::whereHas('unit', function ($q) use ($floor) {
+            $q->where('floor_id', $floor->id);
+        })->where('status', 'Active')->exists();
+
+        if ($hasActiveLeases) {
+            return response()->json([
+                'success' => false,
+                'message' => "Cannot delete floor '{$floor->level_name}' because one or more units on this floor have active lease agreements.",
+            ], 422);
+        }
+
         if ($floor->units_count > 0) {
             return response()->json([
                 'success' => false,
-                'message' => "Cannot delete floor '{$floor->level_name}' because it contains {$floor->units_count} active units. Please reassign or delete units first.",
+                'message' => "Cannot delete floor '{$floor->level_name}' because it contains {$floor->units_count} registered units. Please reassign or delete units first.",
             ], 422);
         }
 

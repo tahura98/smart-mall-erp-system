@@ -2,10 +2,12 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Requests\StoreUnitRequest;
+use App\Http\Requests\UpdateUnitRequest;
+use App\Models\Lease;
 use App\Models\Unit;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Validation\Rule;
 
 class UnitController extends Controller
 {
@@ -16,25 +18,25 @@ class UnitController extends Controller
     {
         $query = Unit::with(['floor', 'activeLease']);
 
-        if ($request->has('floor_id') && $request->floor_id) {
+        if ($request->filled('floor_id')) {
             $query->where('floor_id', $request->floor_id);
         }
 
-        if ($request->has('unit_type') && $request->unit_type) {
+        if ($request->filled('unit_type')) {
             $query->where('unit_type', $request->unit_type);
         }
 
-        if ($request->has('status') && $request->status) {
+        if ($request->filled('status')) {
             $query->where('status', $request->status);
         }
 
-        if ($request->has('search') && $request->search) {
-            $query->where('unit_no', 'like', "%{$request->search}%");
+        if ($request->filled('search')) {
+            $search = trim((string) $request->search);
+            $query->where('unit_no', 'like', "%{$search}%");
         }
 
         $units = $query->latest()->paginate(25);
 
-        // Append financial helper calculations to collection
         $units->getCollection()->transform(function ($unit) {
             $unit->calculated_cam_bdt = $unit->calculateCamCharge();
             $unit->estimated_monthly_total_bdt = $unit->calculateMonthlyTotalBdt();
@@ -50,17 +52,9 @@ class UnitController extends Controller
     /**
      * Store a newly created unit.
      */
-    public function store(Request $request): JsonResponse
+    public function store(StoreUnitRequest $request): JsonResponse
     {
-        $validated = $request->validate([
-            'unit_no' => 'required|string|max:50|unique:units,unit_no',
-            'floor_id' => 'required|exists:floors,id',
-            'unit_type' => 'required|in:Retail Shop,Office Suite,Kiosk',
-            'size_sqft' => 'required|numeric|min:1',
-            'base_rent_bdt' => 'required|numeric|min:0',
-            'cam_rate_per_sqft' => 'nullable|numeric|min:0',
-            'status' => 'nullable|in:Vacant,Occupied,Maintenance',
-        ]);
+        $validated = $request->validated();
 
         $unit = Unit::create([
             'unit_no' => $validated['unit_no'],
@@ -106,26 +100,10 @@ class UnitController extends Controller
     /**
      * Update the specified unit in storage.
      */
-    public function update(Request $request, int $id): JsonResponse
+    public function update(UpdateUnitRequest $request, int $id): JsonResponse
     {
         $unit = Unit::findOrFail($id);
-
-        $validated = $request->validate([
-            'unit_no' => [
-                'required',
-                'string',
-                'max:50',
-                Rule::unique('units')->ignore($unit->id),
-            ],
-            'floor_id' => 'required|exists:floors,id',
-            'unit_type' => 'required|in:Retail Shop,Office Suite,Kiosk',
-            'size_sqft' => 'required|numeric|min:1',
-            'base_rent_bdt' => 'required|numeric|min:0',
-            'cam_rate_per_sqft' => 'required|numeric|min:0',
-            'status' => 'required|in:Vacant,Occupied,Maintenance',
-        ]);
-
-        $unit->update($validated);
+        $unit->update($request->validated());
         $unit->load('floor');
         $unit->calculated_cam_bdt = $unit->calculateCamCharge();
         $unit->estimated_monthly_total_bdt = $unit->calculateMonthlyTotalBdt();
@@ -138,16 +116,20 @@ class UnitController extends Controller
     }
 
     /**
-     * Remove the specified unit.
+     * Remove the specified unit (blocked if any active lease exists).
      */
     public function destroy(int $id): JsonResponse
     {
-        $unit = Unit::with('activeLease')->findOrFail($id);
+        $unit = Unit::findOrFail($id);
 
-        if ($unit->activeLease) {
+        $activeLease = Lease::where('unit_id', $unit->id)
+            ->where('status', 'Active')
+            ->first();
+
+        if ($activeLease) {
             return response()->json([
                 'success' => false,
-                'message' => "Cannot delete unit '{$unit->unit_no}' because it has an active lease agreement ({$unit->activeLease->agreement_no}). Please terminate the lease first.",
+                'message' => "Cannot delete unit '{$unit->unit_no}' because it has an active lease agreement ({$activeLease->agreement_no}). Please terminate the lease first.",
             ], 422);
         }
 

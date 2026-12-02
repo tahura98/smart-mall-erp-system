@@ -11,7 +11,6 @@ export default function ProtectedRoute({ children, allowedRoles }) {
   }
 
   if (allowedRoles && !allowedRoles.includes(user.role)) {
-    // Redirect to user's authorized portal
     if (user.role === 'super_admin' || user.role === 'accounts_officer') {
       return <Navigate to="/admin" replace />;
     }

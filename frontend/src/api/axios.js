@@ -9,7 +9,6 @@ const api = axios.create({
   withCredentials: true,
 });
 
-// Request Interceptor: Attach Sanctum Bearer Token
 api.interceptors.request.use(
   (config) => {
     const token = localStorage.getItem('toc_erp_token') || localStorage.getItem('smart_mall_token');
@@ -21,7 +20,6 @@ api.interceptors.request.use(
   (error) => Promise.reject(error)
 );
 
-// Response Interceptor: Handle 401s
 api.interceptors.response.use(
   (response) => response,
   (error) => {

@@ -2,11 +2,12 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Requests\CheckoutParkingRequest;
+use App\Http\Requests\StoreParkingEntryRequest;
 use App\Models\ParkingLog;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Str;
 
 class ParkingLogController extends Controller
 {
@@ -17,20 +18,20 @@ class ParkingLogController extends Controller
     {
         $query = ParkingLog::with('operator');
 
-        if ($request->has('status') && $request->status) {
+        if ($request->filled('status')) {
             $query->where('status', $request->status);
         }
 
-        if ($request->has('vehicle_type') && $request->vehicle_type) {
+        if ($request->filled('vehicle_type')) {
             $query->where('vehicle_type', $request->vehicle_type);
         }
 
-        if ($request->has('basement_zone') && $request->basement_zone) {
+        if ($request->filled('basement_zone')) {
             $query->where('basement_zone', $request->basement_zone);
         }
 
-        if ($request->has('search') && $request->search) {
-            $search = $request->search;
+        if ($request->filled('search')) {
+            $search = trim((string) $request->search);
             $query->where(function ($q) use ($search) {
                 $q->where('token_no', 'like', "%{$search}%")
                   ->orWhere('vehicle_reg_no', 'like', "%{$search}%");
@@ -48,28 +49,16 @@ class ParkingLogController extends Controller
     /**
      * Record vehicle entry and issue parking token.
      */
-    public function store(Request $request): JsonResponse
+    public function store(StoreParkingEntryRequest $request): JsonResponse
     {
-        if (!$request->filled('token_no')) {
-            $request->merge([
-                'token_no' => 'TOC-PRK-' . date('Ymd') . '-' . strtoupper(Str::random(4)),
-            ]);
-        }
-
-        $validated = $request->validate([
-            'token_no' => 'required|string|max:100|unique:parking_logs,token_no',
-            'vehicle_reg_no' => 'required|string|max:100',
-            'vehicle_type' => 'required|in:Car,Bike,SUV',
-            'basement_zone' => 'required|string|max:100',
-            'entry_time' => 'nullable|date',
-        ]);
+        $validated = $request->validated();
 
         $log = ParkingLog::create([
             'token_no' => $validated['token_no'],
             'vehicle_reg_no' => $validated['vehicle_reg_no'],
             'vehicle_type' => $validated['vehicle_type'],
             'basement_zone' => $validated['basement_zone'],
-            'entry_time' => $validated['entry_time'] ? Carbon::parse($validated['entry_time']) : Carbon::now(),
+            'entry_time' => !empty($validated['entry_time']) ? Carbon::parse($validated['entry_time']) : Carbon::now(),
             'status' => 'Parked',
             'fee_bdt' => 0.00,
             'operator_user_id' => $request->user()?->id,
@@ -117,18 +106,28 @@ class ParkingLogController extends Controller
     /**
      * Process vehicle checkout / exit.
      */
-    public function checkout(Request $request, int $id): JsonResponse
+    public function checkout(CheckoutParkingRequest $request, int $id): JsonResponse
     {
         $log = ParkingLog::findOrFail($id);
 
-        if ($log->status === 'Exited') {
+        if ($log->status !== 'Parked') {
             return response()->json([
                 'success' => false,
-                'message' => 'Vehicle has already exited.',
+                'message' => 'Vehicle has already exited or token was marked lost.',
             ], 422);
         }
 
-        $exitTime = $request->filled('exit_time') ? Carbon::parse($request->exit_time) : Carbon::now();
+        $validated = $request->validated();
+        $exitTime = !empty($validated['exit_time']) ? Carbon::parse($validated['exit_time']) : Carbon::now();
+
+        if ($exitTime->lt($log->entry_time)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Exit timestamp cannot be earlier than vehicle entry timestamp.',
+                'errors' => ['exit_time' => ['Exit timestamp cannot be earlier than vehicle entry timestamp.']],
+            ], 422);
+        }
+
         $fee = ParkingLog::calculateEstimatedFee($log->vehicle_type, $log->entry_time, $exitTime);
 
         $log->update([
@@ -150,7 +149,15 @@ class ParkingLogController extends Controller
     public function reportLostToken(int $id): JsonResponse
     {
         $log = ParkingLog::findOrFail($id);
-        $lostTokenPenalty = 500.00; // Bangladeshi commercial standard lost token fine
+
+        if ($log->status !== 'Parked') {
+            return response()->json([
+                'success' => false,
+                'message' => 'Lost token penalty can only be applied to currently parked vehicles.',
+            ], 422);
+        }
+
+        $lostTokenPenalty = 500.00;
 
         $log->update([
             'exit_time' => Carbon::now(),
@@ -191,7 +198,7 @@ class ParkingLogController extends Controller
             'currently_parked' => $parkedCount,
             'breakdown_by_type' => $byType,
             'breakdown_by_zone' => $byZone,
-            'today_revenue_bdt' => round((float)$todayRevenue, 2),
+            'today_revenue_bdt' => round((float) $todayRevenue, 2),
         ]);
     }
 }

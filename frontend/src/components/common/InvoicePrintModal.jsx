@@ -1,8 +1,16 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { X, Printer, Building2, CheckCircle2, Clock, AlertTriangle } from 'lucide-react';
 import { formatBDT, formatDate, formatDateTime } from '../../utils/formatters';
 
 export default function InvoicePrintModal({ invoice, onClose }) {
+  useEffect(() => {
+    if (!invoice) return;
+    document.body.classList.add('printing-modal');
+    return () => {
+      document.body.classList.remove('printing-modal');
+    };
+  }, [invoice]);
+
   if (!invoice) return null;
 
   const handlePrint = () => {
@@ -35,8 +43,8 @@ export default function InvoicePrintModal({ invoice, onClose }) {
   const unitsConsumed = Math.max(0, Number(invoice.curr_meter_unit || 0) - Number(invoice.prev_meter_unit || 0));
 
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="relative w-full max-w-3xl bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden my-8 print:m-0 print:border-none print:shadow-none">
+    <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4 print:static print:inset-auto print:bg-white print:p-0 print:overflow-visible">
+      <div className="printable-modal-sheet relative w-full max-w-3xl bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden my-8 print:m-0 print:border-none print:shadow-none print:rounded-none">
         
         {/* Top Control Bar (Hidden when printing) */}
         <div className="flex items-center justify-between px-6 py-4 bg-slate-900 text-white border-b border-slate-800 print:hidden">
@@ -251,7 +259,6 @@ export default function InvoicePrintModal({ invoice, onClose }) {
               </div>
             </div>
           </div>
-
         </div>
       </div>
     </div>

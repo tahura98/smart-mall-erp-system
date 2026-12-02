@@ -15,7 +15,6 @@ use Illuminate\Http\Request;
 
 class DashboardController extends Controller
 {
-    
     public function stats(Request $request): JsonResponse
     {
         $user = $request->user();
@@ -59,8 +58,8 @@ class DashboardController extends Controller
             ->count();
         $resolvedTicketsCount = MaintenanceTicket::where('status', 'Resolved')->count();
 
-        $recentInvoices = Invoice::with(['unit', 'lease'])->latest()->limit(5)->get();
-        $recentTickets = MaintenanceTicket::with(['unit', 'tenant'])->latest()->limit(5)->get();
+        $recentInvoices = Invoice::with(['unit.floor', 'lease'])->latest()->limit(5)->get();
+        $recentTickets = MaintenanceTicket::with(['unit.floor', 'tenant'])->latest()->limit(5)->get();
 
         return response()->json([
             'success' => true,
@@ -75,12 +74,12 @@ class DashboardController extends Controller
                 ],
                 'financials_bdt' => [
                     'currency' => 'BDT (৳)',
-                    'total_billed' => round((float)$totalBilledBdt, 2),
-                    'total_collected' => round((float)$totalCollectedBdt, 2),
-                    'total_unpaid' => round((float)$totalUnpaidBdt, 2),
-                    'total_overdue' => round((float)$totalOverdueBdt, 2),
-                    'total_security_deposits' => round((float)$totalSecurityDeposits, 2),
-                    'total_advance_rent' => round((float)$totalAdvanceRent, 2),
+                    'total_billed' => round((float) $totalBilledBdt, 2),
+                    'total_collected' => round((float) $totalCollectedBdt, 2),
+                    'total_unpaid' => round((float) $totalUnpaidBdt, 2),
+                    'total_overdue' => round((float) $totalOverdueBdt, 2),
+                    'total_security_deposits' => round((float) $totalSecurityDeposits, 2),
+                    'total_advance_rent' => round((float) $totalAdvanceRent, 2),
                 ],
                 'leases' => [
                     'active_leases' => $activeLeasesCount,
@@ -88,7 +87,7 @@ class DashboardController extends Controller
                 ],
                 'parking' => [
                     'currently_parked' => $currentlyParked,
-                    'today_revenue_bdt' => round((float)$todayParkingRevenue, 2),
+                    'today_revenue_bdt' => round((float) $todayParkingRevenue, 2),
                 ],
                 'facility' => [
                     'open_tickets' => $openTicketsCount,
@@ -101,29 +100,30 @@ class DashboardController extends Controller
         ]);
     }
 
-    
     protected function tenantStats(User $user): JsonResponse
     {
-        $leases = Lease::with(['unit.floor'])
+        $leases = Lease::with(['unit.floor', 'tenant'])
             ->where('tenant_user_id', $user->id)
             ->where('status', 'Active')
+            ->latest()
             ->get();
 
-        $leaseIds = $leases->pluck('id');
-        $unitIds = $leases->pluck('unit_id');
+        $allLeaseIds = Lease::where('tenant_user_id', $user->id)->pluck('id');
 
-        $invoices = Invoice::whereIn('lease_id', $leaseIds)
+        $invoices = Invoice::with(['unit.floor', 'lease'])
+            ->whereIn('lease_id', $allLeaseIds)
             ->latest()
             ->limit(10)
             ->get();
 
-        $dueInvoices = Invoice::whereIn('lease_id', $leaseIds)
+        $dueInvoices = Invoice::whereIn('lease_id', $allLeaseIds)
             ->whereIn('status', ['Unpaid', 'Overdue'])
             ->get();
 
         $totalDueBdt = $dueInvoices->sum('total_payable_bdt');
 
-        $myTickets = MaintenanceTicket::where('tenant_user_id', $user->id)
+        $myTickets = MaintenanceTicket::with(['unit.floor'])
+            ->where('tenant_user_id', $user->id)
             ->latest()
             ->limit(10)
             ->get();
@@ -133,7 +133,7 @@ class DashboardController extends Controller
             'data' => [
                 'role' => 'tenant',
                 'active_units' => $leases,
-                'total_due_bdt' => round((float)$totalDueBdt, 2),
+                'total_due_bdt' => round((float) $totalDueBdt, 2),
                 'due_invoices_count' => $dueInvoices->count(),
                 'recent_invoices' => $invoices,
                 'recent_tickets' => $myTickets,
@@ -141,7 +141,6 @@ class DashboardController extends Controller
         ]);
     }
 
-    
     protected function parkingOperatorStats(): JsonResponse
     {
         $currentlyParked = ParkingLog::where('status', 'Parked')->count();
@@ -163,7 +162,7 @@ class DashboardController extends Controller
                 'role' => 'parking_operator',
                 'currently_parked' => $currentlyParked,
                 'by_vehicle_type' => $byType,
-                'today_revenue_bdt' => round((float)$todayRevenue, 2),
+                'today_revenue_bdt' => round((float) $todayRevenue, 2),
                 'recent_entries' => $recentEntries,
             ],
         ]);

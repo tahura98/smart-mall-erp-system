@@ -7,6 +7,7 @@ use App\Http\Controllers\InvoiceController;
 use App\Http\Controllers\LeaseController;
 use App\Http\Controllers\MaintenanceTicketController;
 use App\Http\Controllers\ParkingLogController;
+use App\Http\Controllers\ReportController;
 use App\Http\Controllers\UnitController;
 use App\Http\Controllers\UserController;
 use Illuminate\Support\Facades\Route;
@@ -26,10 +27,10 @@ Route::get('/ping', function () {
     return response()->json([
         'status' => 'ok',
         'service' => 'Total Office Center (TOC) Commercial ERP API',
-        'version' => '2.0.0-bd',
+        'version' => '2.1.0-bd',
         'currency' => 'BDT (৳)',
         'auth_driver' => 'sanctum',
-        'database' => 'smart_mall_db',
+        'database' => config('database.connections.' . config('database.default') . '.database'),
         'timestamp' => now()->toIso8601String(),
     ]);
 });
@@ -40,7 +41,7 @@ Route::get('/ping', function () {
 Route::post('/login', [AuthController::class, 'login']);
 
 // --------------------------------------------------------------------------
-// Authenticated Routes (Sanctum Protected)
+// Authenticated Routes (Sanctum Protected + Strict EnsureRole RBAC)
 // --------------------------------------------------------------------------
 Route::middleware('auth:sanctum')->group(function () {
 
@@ -48,15 +49,15 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/logout', [AuthController::class, 'logout']);
     Route::get('/me', [AuthController::class, 'me']);
 
-    // Unified ERP Dashboard (adapts by user role)
+    // Unified ERP Dashboard (adapts strictly by authenticated user role)
     Route::get('/dashboard/stats', [DashboardController::class, 'stats']);
 
-    // User & Staff Management
-    Route::middleware('role:super_admin,accounts_officer')->group(function () {
+    // ----------------------------------------------------------------------
+    // 0. User & Staff Management (Strictly super_admin)
+    // ----------------------------------------------------------------------
+    Route::middleware('role:super_admin')->group(function () {
         Route::get('/users', [UserController::class, 'index']);
         Route::get('/users/{id}', [UserController::class, 'show']);
-    });
-    Route::middleware('role:super_admin')->group(function () {
         Route::post('/users', [UserController::class, 'store']);
         Route::patch('/users/{id}/toggle-status', [UserController::class, 'toggleStatus']);
     });
@@ -64,8 +65,10 @@ Route::middleware('auth:sanctum')->group(function () {
     // ----------------------------------------------------------------------
     // 1. Floors Management
     // ----------------------------------------------------------------------
-    Route::get('/floors', [FloorController::class, 'index']);
-    Route::get('/floors/{id}', [FloorController::class, 'show']);
+    Route::middleware('role:super_admin,accounts_officer')->group(function () {
+        Route::get('/floors', [FloorController::class, 'index']);
+        Route::get('/floors/{id}', [FloorController::class, 'show']);
+    });
 
     Route::middleware('role:super_admin')->group(function () {
         Route::post('/floors', [FloorController::class, 'store']);
@@ -77,20 +80,20 @@ Route::middleware('auth:sanctum')->group(function () {
     // ----------------------------------------------------------------------
     // 2. Units Management
     // ----------------------------------------------------------------------
-    Route::get('/units', [UnitController::class, 'index']);
-    Route::get('/units/{id}', [UnitController::class, 'show']);
-
     Route::middleware('role:super_admin,accounts_officer')->group(function () {
+        Route::get('/units', [UnitController::class, 'index']);
+        Route::get('/units/{id}', [UnitController::class, 'show']);
         Route::post('/units', [UnitController::class, 'store']);
         Route::put('/units/{id}', [UnitController::class, 'update']);
         Route::patch('/units/{id}', [UnitController::class, 'update']);
     });
+
     Route::middleware('role:super_admin')->group(function () {
         Route::delete('/units/{id}', [UnitController::class, 'destroy']);
     });
 
     // ----------------------------------------------------------------------
-    // 3. Commercial Leases Management
+    // 3. Commercial Leases & Agreements Management
     // ----------------------------------------------------------------------
     Route::middleware('role:super_admin,accounts_officer,tenant')->group(function () {
         Route::get('/leases', [LeaseController::class, 'index']);
@@ -123,7 +126,14 @@ Route::middleware('auth:sanctum')->group(function () {
     });
 
     // ----------------------------------------------------------------------
-    // 5. Parking Management (Basement Zones & Vehicle Tokens)
+    // 5. Management Printable Reports (Finance, Occupancy, Parking)
+    // ----------------------------------------------------------------------
+    Route::middleware('role:super_admin,accounts_officer')->group(function () {
+        Route::get('/reports/summary', [ReportController::class, 'summary']);
+    });
+
+    // ----------------------------------------------------------------------
+    // 6. Parking Management (Basement Zones & Vehicle Tokens)
     // ----------------------------------------------------------------------
     Route::middleware('role:super_admin,accounts_officer,parking_operator')->group(function () {
         Route::get('/parking/live', [ParkingLogController::class, 'liveStatus']);
@@ -138,11 +148,13 @@ Route::middleware('auth:sanctum')->group(function () {
     });
 
     // ----------------------------------------------------------------------
-    // 6. Maintenance Tickets Management (Facility & Central AC)
+    // 7. Maintenance Tickets Management (Facility & Central AC)
     // ----------------------------------------------------------------------
-    Route::get('/maintenance/tickets', [MaintenanceTicketController::class, 'index']);
-    Route::post('/maintenance/tickets', [MaintenanceTicketController::class, 'store']);
-    Route::get('/maintenance/tickets/{id}', [MaintenanceTicketController::class, 'show']);
+    Route::middleware('role:super_admin,accounts_officer,tenant')->group(function () {
+        Route::get('/maintenance/tickets', [MaintenanceTicketController::class, 'index']);
+        Route::post('/maintenance/tickets', [MaintenanceTicketController::class, 'store']);
+        Route::get('/maintenance/tickets/{id}', [MaintenanceTicketController::class, 'show']);
+    });
 
     Route::middleware('role:super_admin,accounts_officer')->group(function () {
         Route::patch('/maintenance/tickets/{id}/status', [MaintenanceTicketController::class, 'updateStatus']);

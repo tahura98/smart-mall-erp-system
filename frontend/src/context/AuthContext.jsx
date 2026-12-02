@@ -13,7 +13,6 @@ export function AuthProvider({ children }) {
   });
   const [loading, setLoading] = useState(false);
 
-  // Sync state with localStorage
   const setAuthSession = (authToken, authUser) => {
     if (authToken && authUser) {
       localStorage.setItem('toc_erp_token', authToken);
@@ -60,7 +59,6 @@ export function AuthProvider({ children }) {
         await api.post('/logout');
       }
     } catch {
-      // Ignore network errors during logout
     } finally {
       setAuthSession(null, null);
     }
@@ -76,7 +74,6 @@ export function AuthProvider({ children }) {
         }
       }
     } catch {
-      // Ignore
     }
   };
 

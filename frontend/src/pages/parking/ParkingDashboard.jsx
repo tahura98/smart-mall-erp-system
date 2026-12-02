@@ -2,28 +2,25 @@ import React, { useState, useEffect } from 'react';
 import Header from '../../components/common/Header';
 import api from '../../api/axios';
 import { formatBDT, formatDateTime } from '../../utils/formatters';
+import { extractApiErrors } from '../../utils/validators';
 import {
   Car,
   Search,
-  CheckCircle2,
-  AlertCircle,
-  Clock,
   Printer,
   X,
   CreditCard,
   ShieldAlert,
-  ArrowRight,
-  Layers,
-  Banknote,
-  RotateCcw,
 } from 'lucide-react';
 import EmptyState from '../../components/common/EmptyState';
+import ConfirmDialog from '../../components/common/ConfirmDialog';
+import ToastBanner from '../../components/common/ToastBanner';
 
 export default function ParkingDashboard() {
   const [live, setLive] = useState(null);
   const [logs, setLogs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [feedback, setFeedback] = useState(null);
+  const [entryError, setEntryError] = useState('');
 
   // Check-In Form State
   const [entryForm, setEntryForm] = useState({
@@ -37,6 +34,8 @@ export default function ParkingDashboard() {
   // Check-Out Modal / Calculation
   const [checkoutTarget, setCheckoutTarget] = useState(null);
   const [checkoutCalculation, setCheckoutCalculation] = useState(null);
+  const [lostTokenTarget, setLostTokenTarget] = useState(null);
+  const [processingLost, setProcessingLost] = useState(false);
 
   // Token Print Modal
   const [lastIssuedToken, setLastIssuedToken] = useState(null);
@@ -67,18 +66,21 @@ export default function ParkingDashboard() {
 
   const notify = (type, message) => {
     setFeedback({ type, message });
-    setTimeout(() => setFeedback(null), 4000);
+    setTimeout(() => setFeedback(null), 4500);
   };
 
   // Process Entry
   const handleVehicleEntry = async (e) => {
     e.preventDefault();
-    if (!entryForm.number.trim()) {
+    const platePart = entryForm.number.trim();
+    if (!platePart || platePart.length < 2) {
+      setEntryError('Enter a valid plate number (e.g. 11-2233).');
       notify('error', 'Please enter the vehicle registration number (e.g. 11-2233).');
       return;
     }
+    setEntryError('');
 
-    const fullRegNo = `${entryForm.metro}-${entryForm.series}-${entryForm.number.trim()}`;
+    const fullRegNo = `${entryForm.metro}-${entryForm.series}-${platePart}`;
 
     try {
       const res = await api.post('/parking/entry', {
@@ -91,11 +93,12 @@ export default function ParkingDashboard() {
       notify('success', `Token #${tokenData?.token_no} issued for ${fullRegNo}.`);
       setLastIssuedToken(tokenData);
 
-      // Reset form number
       setEntryForm({ ...entryForm, number: '' });
       fetchData();
     } catch (err) {
-      notify('error', err.response?.data?.message || 'Error processing vehicle check-in.');
+      const { message } = extractApiErrors(err, 'Error processing vehicle check-in.');
+      setEntryError(message);
+      notify('error', message);
     }
   };
 
@@ -125,17 +128,20 @@ export default function ParkingDashboard() {
   };
 
   // Lost Token Penalty
-  const handleLostToken = async (log) => {
-    if (!window.confirm(`Mark Token ${log.token_no} as Lost? A statutory ৳500 penalty fee will be billed.`)) {
-      return;
-    }
+  const handleConfirmLostToken = async () => {
+    if (!lostTokenTarget) return;
+    setProcessingLost(true);
     try {
-      await api.post(`/parking/lost-token/${log.id}`);
-      notify('success', `Token ${log.token_no} marked Lost. ৳500 fine billed.`);
+      await api.post(`/parking/lost-token/${lostTokenTarget.id}`);
+      notify('success', `Token ${lostTokenTarget.token_no} marked Lost. ৳500 fine billed.`);
+      setLostTokenTarget(null);
       setCheckoutTarget(null);
+      setCheckoutCalculation(null);
       fetchData();
     } catch (err) {
       notify('error', err.response?.data?.message || 'Error recording lost token.');
+    } finally {
+      setProcessingLost(false);
     }
   };
 
@@ -154,28 +160,7 @@ export default function ParkingDashboard() {
       <Header currentSection="parking" />
 
       <div className="max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-6 flex-1 flex flex-col space-y-6">
-        {/* Toast Feedback */}
-        {feedback && (
-          <div
-            className={`p-4 rounded-xl text-xs font-semibold flex items-center justify-between shadow-md transition-all ${
-              feedback.type === 'success'
-                ? 'bg-emerald-50 text-emerald-900 border border-emerald-200'
-                : 'bg-rose-50 text-rose-900 border border-rose-200'
-            }`}
-          >
-            <div className="flex items-center gap-2">
-              {feedback.type === 'success' ? (
-                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-              ) : (
-                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
-              )}
-              <span>{feedback.message}</span>
-            </div>
-            <button onClick={() => setFeedback(null)} className="p-1 hover:opacity-70">
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-        )}
+        <ToastBanner feedback={feedback} onDismiss={() => setFeedback(null)} />
 
         {/* Live Counters Banner */}
         <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
@@ -189,7 +174,7 @@ export default function ParkingDashboard() {
 
           <div className="p-5 rounded-2xl bg-white border border-slate-200 shadow-sm">
             <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-600 block mb-1">
-              Today's Tariff Collections
+              Today&apos;s Tariff Collections
             </span>
             <div className="text-2xl font-black text-emerald-600">
               {formatBDT(live?.today_revenue_bdt)}
@@ -219,10 +204,10 @@ export default function ParkingDashboard() {
               Tariff Schedule (BDT)
             </span>
             <div className="text-[11px] text-slate-600 space-y-0.5 mt-1">
-              <p>• <strong>Car:</strong> ৳100 (2 hrs) + ৳50/hr</p>
-              <p>• <strong>Bike:</strong> ৳30 (2 hrs) + ৳10/hr</p>
-              <p>• <strong>SUV:</strong> ৳120 (2 hrs) + ৳60/hr</p>
-              <p>• <strong>Lost Token:</strong> ৳500 penalty</p>
+              <p>&bull; <strong>Car:</strong> ৳100 (2 hrs) + ৳50/hr</p>
+              <p>&bull; <strong>Bike:</strong> ৳30 (2 hrs) + ৳10/hr</p>
+              <p>&bull; <strong>SUV:</strong> ৳120 (2 hrs) + ৳60/hr</p>
+              <p>&bull; <strong>Lost Token:</strong> ৳500 penalty</p>
             </div>
           </div>
         </div>
@@ -233,7 +218,7 @@ export default function ParkingDashboard() {
             <div>
               <h3 className="text-base font-extrabold text-slate-900 tracking-tight flex items-center gap-2">
                 <Car className="w-5 h-5 text-amber-500" />
-                Vehicle Check-In & Token Issuance Terminal
+                Vehicle Check-In &amp; Token Issuance Terminal
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
                 Bangladeshi Metro registration plate generator and automated RFID/Barcode token issuer.
@@ -241,8 +226,7 @@ export default function ParkingDashboard() {
             </div>
           </div>
 
-          <form onSubmit={handleVehicleEntry} className="grid grid-cols-1 sm:grid-cols-5 gap-3 text-xs">
-            {/* Metro District */}
+          <form onSubmit={handleVehicleEntry} noValidate className="grid grid-cols-1 sm:grid-cols-5 gap-3 text-xs">
             <div>
               <label className="font-bold text-slate-700 block mb-1">Metro Authority</label>
               <select
@@ -258,7 +242,6 @@ export default function ParkingDashboard() {
               </select>
             </div>
 
-            {/* Metro Series */}
             <div>
               <label className="font-bold text-slate-700 block mb-1">Series</label>
               <select
@@ -275,7 +258,6 @@ export default function ParkingDashboard() {
               </select>
             </div>
 
-            {/* Vehicle Number */}
             <div>
               <label className="font-bold text-slate-700 block mb-1">Number (XX-XXXX) *</label>
               <input
@@ -283,12 +265,19 @@ export default function ParkingDashboard() {
                 required
                 placeholder="e.g. 11-2233"
                 value={entryForm.number}
-                onChange={(e) => setEntryForm({ ...entryForm, number: e.target.value })}
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-slate-900 font-mono font-bold tracking-wider focus:ring-2 focus:ring-amber-500 focus:outline-none"
+                onChange={(e) => {
+                  setEntryForm({ ...entryForm, number: e.target.value });
+                  if (entryError) setEntryError('');
+                }}
+                className={`w-full px-3 py-2 bg-slate-50 border rounded-xl text-slate-900 font-mono font-bold tracking-wider focus:ring-2 focus:ring-amber-500 focus:outline-none ${
+                  entryError ? 'border-rose-500 bg-rose-50/40' : 'border-slate-200'
+                }`}
               />
+              {entryError && (
+                <p className="text-[10px] font-semibold text-rose-600 mt-1">{entryError}</p>
+              )}
             </div>
 
-            {/* Vehicle Type */}
             <div>
               <label className="font-bold text-slate-700 block mb-1">Vehicle Classification</label>
               <select
@@ -302,7 +291,6 @@ export default function ParkingDashboard() {
               </select>
             </div>
 
-            {/* Basement Zone */}
             <div>
               <label className="font-bold text-slate-700 block mb-1">Basement Zone</label>
               <select
@@ -322,7 +310,7 @@ export default function ParkingDashboard() {
                 type="submit"
                 className="inline-flex items-center gap-2 px-6 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-amber-400 font-bold uppercase tracking-wider transition-all shadow-md active:scale-95"
               >
-                <Car className="w-4 h-4" /> Issue Gate Token & Admit Vehicle
+                <Car className="w-4 h-4" /> Issue Gate Token &amp; Admit Vehicle
               </button>
             </div>
           </form>
@@ -360,7 +348,11 @@ export default function ParkingDashboard() {
             </div>
           </div>
 
-          {filteredLogs.length === 0 ? (
+          {loading ? (
+            <div className="bg-white rounded-2xl border border-slate-200 p-16 text-center text-xs text-slate-500 font-bold uppercase tracking-wider">
+              Loading Parking Terminal Records...
+            </div>
+          ) : filteredLogs.length === 0 ? (
             <EmptyState
               icon={Car}
               title="No Vehicles in Selected View"
@@ -442,7 +434,6 @@ export default function ParkingDashboard() {
             </div>
           )}
         </div>
-
       </div>
 
       {/* MODAL: CHECKOUT & TARIFF CALCULATOR */}
@@ -452,7 +443,7 @@ export default function ParkingDashboard() {
             <div className="flex items-center justify-between px-6 py-4 bg-slate-900 text-white border-b border-slate-800">
               <h3 className="text-sm font-bold tracking-wider uppercase text-slate-100 flex items-center gap-2">
                 <Car className="w-4 h-4 text-amber-400" />
-                Vehicle Exit & Tariff Settlement
+                Vehicle Exit &amp; Tariff Settlement
               </h3>
               <button
                 onClick={() => setCheckoutTarget(null)}
@@ -469,7 +460,7 @@ export default function ParkingDashboard() {
                   {checkoutCalculation.vehicle_reg_no}
                 </p>
                 <p className="text-slate-600">
-                  {checkoutCalculation.vehicle_type} • Token #{checkoutCalculation.token_no}
+                  {checkoutCalculation.vehicle_type} &bull; Token #{checkoutCalculation.token_no}
                 </p>
               </div>
 
@@ -496,7 +487,7 @@ export default function ParkingDashboard() {
               <div className="flex items-center justify-between pt-3 border-t border-slate-200">
                 <button
                   type="button"
-                  onClick={() => handleLostToken(checkoutTarget)}
+                  onClick={() => setLostTokenTarget(checkoutTarget)}
                   className="px-3 py-2 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 font-bold hover:bg-rose-100 flex items-center gap-1"
                 >
                   <ShieldAlert className="w-3.5 h-3.5" />
@@ -516,7 +507,7 @@ export default function ParkingDashboard() {
                     onClick={handleConfirmCheckout}
                     className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold uppercase tracking-wider shadow-sm active:scale-95"
                   >
-                    Collect & Open Gate
+                    Collect &amp; Open Gate
                   </button>
                 </div>
               </div>
@@ -573,6 +564,22 @@ export default function ParkingDashboard() {
           </div>
         </div>
       )}
+
+      {/* LOST TOKEN CONFIRMATION DIALOG */}
+      <ConfirmDialog
+        open={Boolean(lostTokenTarget)}
+        title="Confirm Lost Parking Token"
+        message={
+          lostTokenTarget
+            ? `Mark Token ${lostTokenTarget.token_no} (${lostTokenTarget.vehicle_reg_no}) as Lost? A statutory ৳500.00 penalty fee will be applied.`
+            : ''
+        }
+        confirmText="Apply ৳500 Penalty"
+        variant="warning"
+        loading={processingLost}
+        onConfirm={handleConfirmLostToken}
+        onCancel={() => setLostTokenTarget(null)}
+      />
     </div>
   );
 }

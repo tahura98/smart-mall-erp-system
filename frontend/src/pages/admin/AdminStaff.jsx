@@ -2,14 +2,13 @@ import React, { useState, useEffect } from 'react';
 import api from '../../api/axios';
 import { formatDate } from '../../utils/formatters';
 import { useAuth } from '../../context/AuthContext';
+import { validateBDPhone, extractApiErrors } from '../../utils/validators';
 import {
   Users,
   UserPlus,
   ShieldCheck,
   Search,
-  Filter,
   CheckCircle2,
-  AlertCircle,
   Copy,
   Lock,
   Mail,
@@ -19,9 +18,9 @@ import {
   X,
   RefreshCw,
   LogOut,
-  ExternalLink,
 } from 'lucide-react';
 import EmptyState from '../../components/common/EmptyState';
+import ToastBanner from '../../components/common/ToastBanner';
 
 export default function AdminStaff() {
   const { user: currentAuthUser, logout } = useAuth();
@@ -34,6 +33,7 @@ export default function AdminStaff() {
   // Add Staff Modal
   const [showAddModal, setShowAddModal] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [formErrors, setFormErrors] = useState({});
   const [staffForm, setStaffForm] = useState({
     name: '',
     email: '',
@@ -71,10 +71,11 @@ export default function AdminStaff() {
 
   const notify = (type, message) => {
     setFeedback({ type, message });
-    setTimeout(() => setFeedback(null), 4000);
+    setTimeout(() => setFeedback(null), 4500);
   };
 
   const handleOpenAddModal = (defaultRole = 'accounts_officer') => {
+    setFormErrors({});
     setStaffForm({
       name: '',
       email: '',
@@ -88,20 +89,43 @@ export default function AdminStaff() {
 
   const handleCreateStaff = async (e) => {
     e.preventDefault();
+    const errs = {};
+    if (!String(staffForm.name || '').trim()) errs.name = 'Full name is required.';
+    if (!String(staffForm.email || '').trim()) errs.email = 'Corporate email is required.';
+    const phoneErr = validateBDPhone(staffForm.phone, false);
+    if (phoneErr) errs.phone = phoneErr;
+    if (!staffForm.password || staffForm.password.length < 6) {
+      errs.password = 'Password must be at least 6 characters.';
+    }
+
+    if (Object.keys(errs).length > 0) {
+      setFormErrors(errs);
+      notify('error', Object.values(errs)[0]);
+      return;
+    }
+
     setSubmitting(true);
     try {
-      const res = await api.post('/users', staffForm);
-      notify('success', `Staff user ${staffForm.name} registered successfully!`);
+      const payload = {
+        ...staffForm,
+        name: staffForm.name.trim(),
+        email: staffForm.email.trim().toLowerCase(),
+        phone: staffForm.phone === '+8801' ? '' : staffForm.phone.trim(),
+      };
+      await api.post('/users', payload);
+      notify('success', `Staff user ${payload.name} registered successfully!`);
       setShowAddModal(false);
       setCreatedCredentials({
-        name: staffForm.name,
-        email: staffForm.email,
-        password: staffForm.password,
-        role: staffForm.role,
+        name: payload.name,
+        email: payload.email,
+        password: payload.password,
+        role: payload.role,
       });
       fetchUsers();
     } catch (err) {
-      notify('error', err.response?.data?.message || 'Failed to create staff account.');
+      const { message, fieldErrors } = extractApiErrors(err, 'Failed to create staff account.');
+      setFormErrors((prev) => ({ ...prev, ...fieldErrors }));
+      notify('error', message);
     } finally {
       setSubmitting(false);
     }
@@ -114,7 +138,7 @@ export default function AdminStaff() {
     }
     try {
       const res = await api.patch(`/users/${user.id}/toggle-status`);
-      notify('success', res.data?.message || `User status updated.`);
+      notify('success', res.data?.message || 'User status updated.');
       fetchUsers();
     } catch (err) {
       notify('error', err.response?.data?.message || 'Failed to update user status.');
@@ -127,7 +151,6 @@ export default function AdminStaff() {
     setTimeout(() => setCopied(false), 2000);
   };
 
-  // Quick stats
   const totalUsers = users.length;
   const accountsOfficersCount = users.filter((u) => u.role === 'accounts_officer').length;
   const parkingOperatorsCount = users.filter((u) => u.role === 'parking_operator').length;
@@ -180,34 +203,13 @@ export default function AdminStaff() {
 
   return (
     <div className="space-y-6">
-      {/* Feedback Toast */}
-      {feedback && (
-        <div
-          className={`p-4 rounded-xl text-xs flex items-center justify-between shadow-lg border ${
-            feedback.type === 'success'
-              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-              : 'bg-rose-50 border-rose-200 text-rose-800'
-          }`}
-        >
-          <div className="flex items-center gap-2">
-            {feedback.type === 'success' ? (
-              <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-            ) : (
-              <AlertCircle className="w-4 h-4 text-rose-600" />
-            )}
-            <span className="font-semibold">{feedback.message}</span>
-          </div>
-          <button onClick={() => setFeedback(null)} className="text-slate-400 hover:text-slate-600">
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-      )}
+      <ToastBanner feedback={feedback} onDismiss={() => setFeedback(null)} />
 
       {/* Header Banner */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200">
         <div>
           <h2 className="text-2xl font-black text-slate-900 tracking-tight flex items-center gap-2">
-            Staff & User Management
+            Staff &amp; User Management
             <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-slate-900 text-amber-400 border border-amber-500/40">
               Enterprise RBAC
             </span>
@@ -217,15 +219,13 @@ export default function AdminStaff() {
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
-          <button
-            onClick={() => handleOpenAddModal('accounts_officer')}
-            className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-amber-400 text-xs font-bold transition-all shadow-md shadow-slate-900/10 active:scale-95"
-          >
-            <UserPlus className="w-4 h-4" />
-            Add Staff User
-          </button>
-        </div>
+        <button
+          onClick={() => handleOpenAddModal('accounts_officer')}
+          className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-amber-400 text-xs font-bold transition-all shadow-md shadow-slate-900/10 active:scale-95"
+        >
+          <UserPlus className="w-4 h-4" />
+          Add Staff User
+        </button>
       </div>
 
       {/* 4 KPI Cards */}
@@ -338,12 +338,12 @@ export default function AdminStaff() {
         ) : filteredUsers.length === 0 ? (
           <EmptyState
             title="No Staff Accounts Found"
-            message={
+            description={
               search || roleFilter
                 ? 'No users match your active filter criteria.'
                 : 'No additional staff accounts created yet. Click "Add Staff User" to register accounts officers or parking operators.'
             }
-            actionLabel="Register Staff User"
+            actionText="Register Staff User"
             onAction={() => handleOpenAddModal('accounts_officer')}
           />
         ) : (
@@ -464,7 +464,7 @@ export default function AdminStaff() {
               </button>
             </div>
 
-            <form onSubmit={handleCreateStaff} className="p-6 space-y-4 text-xs">
+            <form onSubmit={handleCreateStaff} noValidate className="p-6 space-y-4 text-xs">
               <div>
                 <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-700 mb-1">
                   Full Name *
@@ -476,10 +476,18 @@ export default function AdminStaff() {
                     required
                     placeholder="e.g. Tanvir Ahmed"
                     value={staffForm.name}
-                    onChange={(e) => setStaffForm({ ...staffForm, name: e.target.value })}
-                    className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500 font-medium"
+                    onChange={(e) => {
+                      setStaffForm({ ...staffForm, name: e.target.value });
+                      setFormErrors((p) => ({ ...p, name: undefined }));
+                    }}
+                    className={`w-full pl-9 pr-3 py-2 bg-slate-50 border rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500 font-medium ${
+                      formErrors.name ? 'border-rose-500' : 'border-slate-200'
+                    }`}
                   />
                 </div>
+                {formErrors.name && (
+                  <p className="text-[10px] font-semibold text-rose-600 mt-1">{formErrors.name}</p>
+                )}
               </div>
 
               <div>
@@ -493,10 +501,18 @@ export default function AdminStaff() {
                     required
                     placeholder="e.g. tanvir.accounts@totalofficecenter.com"
                     value={staffForm.email}
-                    onChange={(e) => setStaffForm({ ...staffForm, email: e.target.value })}
-                    className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500 font-medium"
+                    onChange={(e) => {
+                      setStaffForm({ ...staffForm, email: e.target.value });
+                      setFormErrors((p) => ({ ...p, email: undefined }));
+                    }}
+                    className={`w-full pl-9 pr-3 py-2 bg-slate-50 border rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500 font-medium ${
+                      formErrors.email ? 'border-rose-500' : 'border-slate-200'
+                    }`}
                   />
                 </div>
+                {formErrors.email && (
+                  <p className="text-[10px] font-semibold text-rose-600 mt-1">{formErrors.email}</p>
+                )}
               </div>
 
               <div>
@@ -509,10 +525,19 @@ export default function AdminStaff() {
                     type="text"
                     placeholder="+88017XXXXXXXX"
                     value={staffForm.phone}
-                    onChange={(e) => setStaffForm({ ...staffForm, phone: e.target.value })}
-                    className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500 font-mono font-medium"
+                    onChange={(e) => {
+                      setStaffForm({ ...staffForm, phone: e.target.value });
+                      const err = validateBDPhone(e.target.value, false);
+                      setFormErrors((p) => ({ ...p, phone: err || undefined }));
+                    }}
+                    className={`w-full pl-9 pr-3 py-2 bg-slate-50 border rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500 font-mono font-medium ${
+                      formErrors.phone ? 'border-rose-500' : 'border-slate-200'
+                    }`}
                   />
                 </div>
+                {formErrors.phone && (
+                  <p className="text-[10px] font-semibold text-rose-600 mt-1">{formErrors.phone}</p>
+                )}
               </div>
 
               <div>
@@ -525,13 +550,10 @@ export default function AdminStaff() {
                   onChange={(e) => setStaffForm({ ...staffForm, role: e.target.value })}
                   className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500 font-bold"
                 >
-                  <option value="accounts_officer">Accounts Officer (Billing, CAM & Financial Invoices)</option>
-                  <option value="parking_operator">Parking Operator (Basement Terminal Check-In & Tariff)</option>
+                  <option value="accounts_officer">Accounts Officer (Billing, CAM &amp; Financial Invoices)</option>
+                  <option value="parking_operator">Parking Operator (Basement Terminal Check-In &amp; Tariff)</option>
                   <option value="super_admin">Super Admin (Full Administrative Complex Authority)</option>
                 </select>
-                <p className="text-[10px] text-slate-400 mt-1">
-                  Determines portal access and workspace routing upon sign-in.
-                </p>
               </div>
 
               <div>
@@ -544,13 +566,18 @@ export default function AdminStaff() {
                     type="text"
                     required
                     value={staffForm.password}
-                    onChange={(e) => setStaffForm({ ...staffForm, password: e.target.value })}
-                    className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500 font-mono font-bold"
+                    onChange={(e) => {
+                      setStaffForm({ ...staffForm, password: e.target.value });
+                      setFormErrors((p) => ({ ...p, password: undefined }));
+                    }}
+                    className={`w-full pl-9 pr-3 py-2 bg-slate-50 border rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500 font-mono font-bold ${
+                      formErrors.password ? 'border-rose-500' : 'border-slate-200'
+                    }`}
                   />
                 </div>
-                <p className="text-[10px] text-slate-400 mt-1">
-                  Staff member can use this password to immediately log in at <code>/login</code>.
-                </p>
+                {formErrors.password && (
+                  <p className="text-[10px] font-semibold text-rose-600 mt-1">{formErrors.password}</p>
+                )}
               </div>
 
               <div className="pt-3 border-t border-slate-100 flex items-center justify-end gap-2">
@@ -643,11 +670,8 @@ export default function AdminStaff() {
 
                 <button
                   type="button"
-                  onClick={() => {
-                    logout();
-                  }}
+                  onClick={() => logout()}
                   className="py-2.5 px-3 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-black transition-all flex items-center justify-center gap-1.5 shadow-sm active:scale-95"
-                  title="Sign out now and test logging in with this newly created staff account"
                 >
                   <LogOut className="w-3.5 h-3.5" />
                   Sign Out to Test

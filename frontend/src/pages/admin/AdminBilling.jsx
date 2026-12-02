@@ -1,22 +1,23 @@
 import React, { useState, useEffect } from 'react';
 import api from '../../api/axios';
-import { formatBDT, formatDate } from '../../utils/formatters';
+import { formatBDT } from '../../utils/formatters';
+import {
+  validateMeterReadings,
+  validateNonNegative,
+  extractApiErrors,
+} from '../../utils/validators';
 import {
   FileText,
   Plus,
   Search,
   Printer,
   CreditCard,
-  AlertCircle,
   X,
-  CheckCircle2,
-  Clock,
   Zap,
   Calculator,
-  Building,
-  RefreshCw,
 } from 'lucide-react';
 import EmptyState from '../../components/common/EmptyState';
+import ToastBanner from '../../components/common/ToastBanner';
 import InvoicePrintModal from '../../components/common/InvoicePrintModal';
 
 export default function AdminBilling({ onSelectInvoice }) {
@@ -29,10 +30,11 @@ export default function AdminBilling({ onSelectInvoice }) {
   // Filters
   const [search, setSearch] = useState('');
   const [filterStatus, setFilterStatus] = useState('');
-  const [filterMonth, setFilterMonth] = useState('');
 
   // Generate Invoice Modal
   const [showGenerateModal, setShowGenerateModal] = useState(false);
+  const [generating, setGenerating] = useState(false);
+  const [generateErrors, setGenerateErrors] = useState({});
   const [generateForm, setGenerateForm] = useState({
     unit_id: '',
     billing_month: 'January 2026',
@@ -44,6 +46,7 @@ export default function AdminBilling({ onSelectInvoice }) {
 
   // Record Payment Modal
   const [paymentInvoice, setPaymentInvoice] = useState(null);
+  const [recordingPayment, setRecordingPayment] = useState(false);
   const [paymentForm, setPaymentForm] = useState({
     payment_method: 'bKash Corporate',
     transaction_reference: '',
@@ -77,12 +80,12 @@ export default function AdminBilling({ onSelectInvoice }) {
 
   const notify = (type, message) => {
     setFeedback({ type, message });
-    setTimeout(() => setFeedback(null), 4000);
+    setTimeout(() => setFeedback(null), 4500);
   };
 
-  // Open Generate Modal with smart defaults
   const handleOpenGenerate = () => {
     const curMonth = new Date().toLocaleString('en-US', { month: 'long', year: 'numeric' });
+    setGenerateErrors({});
     setGenerateForm({
       unit_id: units[0]?.id || '',
       billing_month: curMonth,
@@ -94,18 +97,70 @@ export default function AdminBilling({ onSelectInvoice }) {
     setShowGenerateModal(true);
   };
 
-  // Selected unit for live math in modal
   const selectedUnit = units.find((u) => String(u.id) === String(generateForm.unit_id));
   const baseRent = Number(selectedUnit?.base_rent_bdt || 0);
-  const camAmt = (Number(selectedUnit?.size_sqft || 0)) * (Number(selectedUnit?.cam_rate_per_sqft || 15));
-  const electricityUnits = Math.max(0, Number(generateForm.curr_meter_unit || 0) - Number(generateForm.prev_meter_unit || 0));
-  const electricityBill = electricityUnits * Number(generateForm.unit_rate || 12.50);
+  const camAmt = Number(selectedUnit?.size_sqft || 0) * Number(selectedUnit?.cam_rate_per_sqft || 15);
+  const electricityUnits = Math.max(
+    0,
+    Number(generateForm.curr_meter_unit || 0) - Number(generateForm.prev_meter_unit || 0)
+  );
+  const electricityBill = electricityUnits * Number(generateForm.unit_rate || 12.5);
   const subTotal = baseRent + camAmt + electricityBill;
   const vatAmount = subTotal * (Number(generateForm.vat_percentage || 5) / 100);
   const grandTotal = subTotal + vatAmount;
 
+  const updateGenerateField = (field, value) => {
+    const updated = { ...generateForm, [field]: value };
+    setGenerateForm(updated);
+
+    setGenerateErrors((prev) => {
+      const next = { ...prev };
+      if (field === 'prev_meter_unit' || field === 'curr_meter_unit') {
+        delete next.prev_meter_unit;
+        delete next.curr_meter_unit;
+        Object.assign(next, validateMeterReadings(updated.prev_meter_unit, updated.curr_meter_unit));
+      } else if (field === 'unit_rate') {
+        const err = validateNonNegative(value, 'Unit rate', true);
+        if (err) next.unit_rate = err;
+        else delete next.unit_rate;
+      } else if (field === 'vat_percentage') {
+        const err = validateNonNegative(value, 'VAT percentage', true);
+        if (err) next.vat_percentage = err;
+        else if (Number(value) > 100) next.vat_percentage = 'VAT percentage cannot exceed 100%.';
+        else delete next.vat_percentage;
+      } else {
+        delete next[field];
+      }
+      return next;
+    });
+  };
+
   const handleGenerateInvoice = async (e) => {
     e.preventDefault();
+    const errors = {};
+    if (!generateForm.unit_id) errors.unit_id = 'Please select a unit.';
+    if (!String(generateForm.billing_month || '').trim()) {
+      errors.billing_month = 'Billing month is required.';
+    }
+    Object.assign(
+      errors,
+      validateMeterReadings(generateForm.prev_meter_unit, generateForm.curr_meter_unit)
+    );
+    const rateErr = validateNonNegative(generateForm.unit_rate, 'Unit rate', true);
+    if (rateErr) errors.unit_rate = rateErr;
+    const vatErr = validateNonNegative(generateForm.vat_percentage, 'VAT percentage', true);
+    if (vatErr) errors.vat_percentage = vatErr;
+    else if (Number(generateForm.vat_percentage) > 100) {
+      errors.vat_percentage = 'VAT percentage cannot exceed 100%.';
+    }
+
+    if (Object.keys(errors).length > 0) {
+      setGenerateErrors(errors);
+      notify('error', Object.values(errors)[0]);
+      return;
+    }
+
+    setGenerating(true);
     try {
       const res = await api.post('/invoices', {
         ...generateForm,
@@ -116,7 +171,11 @@ export default function AdminBilling({ onSelectInvoice }) {
       setShowGenerateModal(false);
       fetchData();
     } catch (err) {
-      notify('error', err.response?.data?.message || 'Error generating bill.');
+      const { message, fieldErrors } = extractApiErrors(err, 'Error generating bill.');
+      setGenerateErrors((prev) => ({ ...prev, ...fieldErrors }));
+      notify('error', message);
+    } finally {
+      setGenerating(false);
     }
   };
 
@@ -131,6 +190,7 @@ export default function AdminBilling({ onSelectInvoice }) {
 
   const handleRecordPayment = async (e) => {
     e.preventDefault();
+    setRecordingPayment(true);
     try {
       await api.post(`/invoices/${paymentInvoice.id}/payment`, paymentForm);
       notify('success', `Payment confirmed for ${paymentInvoice.invoice_no}.`);
@@ -138,60 +198,30 @@ export default function AdminBilling({ onSelectInvoice }) {
       fetchData();
     } catch (err) {
       notify('error', err.response?.data?.message || 'Failed to record payment.');
-    }
-  };
-
-  const handleMarkOverdue = async (inv) => {
-    try {
-      await api.post(`/invoices/${inv.id}/overdue`);
-      notify('success', `Invoice ${inv.invoice_no} marked as Overdue.`);
-      fetchData();
-    } catch (err) {
-      notify('error', err.response?.data?.message || 'Failed to update invoice.');
+    } finally {
+      setRecordingPayment(false);
     }
   };
 
   const filteredInvoices = invoices.filter((inv) => {
     const matchStatus = !filterStatus || inv.status === filterStatus;
-    const matchMonth = !filterMonth || inv.billing_month === filterMonth;
     const matchSearch =
       !search ||
       inv.invoice_no?.toLowerCase().includes(search.toLowerCase()) ||
       inv.unit?.unit_no?.toLowerCase().includes(search.toLowerCase()) ||
       inv.lease?.company_or_shop_name?.toLowerCase().includes(search.toLowerCase());
-    return matchStatus && matchMonth && matchSearch;
+    return matchStatus && matchSearch;
   });
 
   return (
     <div className="space-y-6">
-      {/* Toast Feedback */}
-      {feedback && (
-        <div
-          className={`p-4 rounded-xl text-xs font-semibold flex items-center justify-between shadow-md transition-all ${
-            feedback.type === 'success'
-              ? 'bg-emerald-50 text-emerald-900 border border-emerald-200'
-              : 'bg-rose-50 text-rose-900 border border-rose-200'
-          }`}
-        >
-          <div className="flex items-center gap-2">
-            {feedback.type === 'success' ? (
-              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-            ) : (
-              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
-            )}
-            <span>{feedback.message}</span>
-          </div>
-          <button onClick={() => setFeedback(null)} className="p-1 hover:opacity-70">
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-      )}
+      <ToastBanner feedback={feedback} onDismiss={() => setFeedback(null)} />
 
       {/* Header and Generate Button */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-slate-200">
         <div>
           <h2 className="text-2xl font-black text-slate-900 tracking-tight">
-            Billing & Sub-Meter Utility Engine
+            Billing &amp; Sub-Meter Utility Engine
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
             Auto-calculate CAM, electricity consumption, and commercial VAT in Bangladeshi Taka (৳).
@@ -279,13 +309,21 @@ export default function AdminBilling({ onSelectInvoice }) {
       </div>
 
       {/* Invoices Table */}
-      {filteredInvoices.length === 0 ? (
+      {loading ? (
+        <div className="bg-white rounded-2xl border border-slate-200 p-16 text-center text-xs text-slate-500 font-bold uppercase tracking-wider">
+          Loading Commercial Billing Statements...
+        </div>
+      ) : filteredInvoices.length === 0 ? (
         <EmptyState
           icon={FileText}
           title="No Commercial Bills Generated Yet"
-          description="Use the 'Generate Monthly Bill' button to issue an itemized billing statement for rented shops and suites."
-          actionText="Generate First Bill"
-          onAction={handleOpenGenerate}
+          description={
+            units.length === 0
+              ? 'Create a unit in Space & Floors before generating monthly bills.'
+              : "Use the 'Generate Monthly Bill' button to issue an itemized billing statement for rented shops and suites."
+          }
+          actionText={units.length > 0 ? 'Generate First Bill' : undefined}
+          onAction={units.length > 0 ? handleOpenGenerate : undefined}
         />
       ) : (
         <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm">
@@ -294,12 +332,12 @@ export default function AdminBilling({ onSelectInvoice }) {
               <thead>
                 <tr className="bg-slate-900 text-white font-bold uppercase tracking-wider">
                   <th className="py-3 px-4">Invoice No</th>
-                  <th className="py-3 px-4">Demised Unit & Tenant</th>
+                  <th className="py-3 px-4">Demised Unit &amp; Tenant</th>
                   <th className="py-3 px-4">Month</th>
                   <th className="py-3 px-4 text-right">Rent (৳)</th>
                   <th className="py-3 px-4 text-right">CAM (৳)</th>
                   <th className="py-3 px-4 text-right">Electricity (৳)</th>
-                  <th className="py-3 px-4 text-right">VAT 5% (৳)</th>
+                  <th className="py-3 px-4 text-right">VAT (৳)</th>
                   <th className="py-3 px-4 text-right">Total Payable (৳)</th>
                   <th className="py-3 px-4 text-center">Status</th>
                   <th className="py-3 px-4 text-right">Actions</th>
@@ -353,7 +391,7 @@ export default function AdminBilling({ onSelectInvoice }) {
                     <td className="py-3 px-4 text-right">
                       <div className="flex items-center justify-end gap-1.5">
                         <button
-                          onClick={() => setPrintModalInvoice(inv)}
+                          onClick={() => (onSelectInvoice ? onSelectInvoice(inv) : setPrintModalInvoice(inv))}
                           className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100"
                           title="Print Official Tax Receipt"
                         >
@@ -395,22 +433,27 @@ export default function AdminBilling({ onSelectInvoice }) {
               </button>
             </div>
 
-            <form onSubmit={handleGenerateInvoice} className="p-6 space-y-4 text-xs">
+            <form onSubmit={handleGenerateInvoice} noValidate className="p-6 space-y-4 text-xs">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="font-bold text-slate-700 block mb-1">Select Unit *</label>
                   <select
                     required
                     value={generateForm.unit_id}
-                    onChange={(e) => setGenerateForm({ ...generateForm, unit_id: e.target.value })}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-slate-900 font-semibold focus:ring-2 focus:ring-amber-500 focus:outline-none"
+                    onChange={(e) => updateGenerateField('unit_id', e.target.value)}
+                    className={`w-full px-3 py-2 bg-slate-50 border rounded-xl text-slate-900 font-semibold focus:ring-2 focus:ring-amber-500 focus:outline-none ${
+                      generateErrors.unit_id ? 'border-rose-500' : 'border-slate-200'
+                    }`}
                   >
                     {units.map((u) => (
                       <option key={u.id} value={u.id}>
-                        Unit {u.unit_no} ({u.unit_type} • {u.size_sqft} sqft)
+                        Unit {u.unit_no} ({u.unit_type} &bull; {u.size_sqft} sqft)
                       </option>
                     ))}
                   </select>
+                  {generateErrors.unit_id && (
+                    <p className="text-[10px] font-semibold text-rose-600 mt-1">{generateErrors.unit_id}</p>
+                  )}
                 </div>
 
                 <div>
@@ -420,9 +463,14 @@ export default function AdminBilling({ onSelectInvoice }) {
                     required
                     placeholder="e.g. January 2026"
                     value={generateForm.billing_month}
-                    onChange={(e) => setGenerateForm({ ...generateForm, billing_month: e.target.value })}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-slate-900 font-semibold focus:ring-2 focus:ring-amber-500 focus:outline-none"
+                    onChange={(e) => updateGenerateField('billing_month', e.target.value)}
+                    className={`w-full px-3 py-2 bg-slate-50 border rounded-xl text-slate-900 font-semibold focus:ring-2 focus:ring-amber-500 focus:outline-none ${
+                      generateErrors.billing_month ? 'border-rose-500 bg-rose-50/40' : 'border-slate-200'
+                    }`}
                   />
+                  {generateErrors.billing_month && (
+                    <p className="text-[10px] font-semibold text-rose-600 mt-1">{generateErrors.billing_month}</p>
+                  )}
                 </div>
               </div>
 
@@ -439,11 +487,17 @@ export default function AdminBilling({ onSelectInvoice }) {
                     <input
                       type="number"
                       step="0.01"
+                      min="0"
                       required
                       value={generateForm.prev_meter_unit}
-                      onChange={(e) => setGenerateForm({ ...generateForm, prev_meter_unit: e.target.value })}
-                      className="w-full px-3 py-1.5 bg-white border border-slate-200 rounded-lg text-slate-900 font-mono font-bold"
+                      onChange={(e) => updateGenerateField('prev_meter_unit', e.target.value)}
+                      className={`w-full px-3 py-1.5 bg-white border rounded-lg text-slate-900 font-mono font-bold ${
+                        generateErrors.prev_meter_unit ? 'border-rose-500 bg-rose-50/40' : 'border-slate-200'
+                      }`}
                     />
+                    {generateErrors.prev_meter_unit && (
+                      <p className="text-[10px] font-semibold text-rose-600 mt-1">{generateErrors.prev_meter_unit}</p>
+                    )}
                   </div>
 
                   <div>
@@ -451,11 +505,17 @@ export default function AdminBilling({ onSelectInvoice }) {
                     <input
                       type="number"
                       step="0.01"
+                      min="0"
                       required
                       value={generateForm.curr_meter_unit}
-                      onChange={(e) => setGenerateForm({ ...generateForm, curr_meter_unit: e.target.value })}
-                      className="w-full px-3 py-1.5 bg-white border border-slate-200 rounded-lg text-slate-900 font-mono font-bold"
+                      onChange={(e) => updateGenerateField('curr_meter_unit', e.target.value)}
+                      className={`w-full px-3 py-1.5 bg-white border rounded-lg text-slate-900 font-mono font-bold ${
+                        generateErrors.curr_meter_unit ? 'border-rose-500 bg-rose-50/40' : 'border-slate-200'
+                      }`}
                     />
+                    {generateErrors.curr_meter_unit && (
+                      <p className="text-[10px] font-semibold text-rose-600 mt-1">{generateErrors.curr_meter_unit}</p>
+                    )}
                   </div>
 
                   <div>
@@ -463,11 +523,17 @@ export default function AdminBilling({ onSelectInvoice }) {
                     <input
                       type="number"
                       step="0.01"
+                      min="0"
                       required
                       value={generateForm.unit_rate}
-                      onChange={(e) => setGenerateForm({ ...generateForm, unit_rate: e.target.value })}
-                      className="w-full px-3 py-1.5 bg-white border border-slate-200 rounded-lg text-slate-900 font-mono font-bold"
+                      onChange={(e) => updateGenerateField('unit_rate', e.target.value)}
+                      className={`w-full px-3 py-1.5 bg-white border rounded-lg text-slate-900 font-mono font-bold ${
+                        generateErrors.unit_rate ? 'border-rose-500 bg-rose-50/40' : 'border-slate-200'
+                      }`}
                     />
+                    {generateErrors.unit_rate && (
+                      <p className="text-[10px] font-semibold text-rose-600 mt-1">{generateErrors.unit_rate}</p>
+                    )}
                   </div>
                 </div>
 
@@ -484,10 +550,17 @@ export default function AdminBilling({ onSelectInvoice }) {
                   <input
                     type="number"
                     step="0.01"
+                    min="0"
+                    max="100"
                     value={generateForm.vat_percentage}
-                    onChange={(e) => setGenerateForm({ ...generateForm, vat_percentage: e.target.value })}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-slate-900 font-mono"
+                    onChange={(e) => updateGenerateField('vat_percentage', e.target.value)}
+                    className={`w-full px-3 py-2 bg-slate-50 border rounded-xl text-slate-900 font-mono ${
+                      generateErrors.vat_percentage ? 'border-rose-500 bg-rose-50/40' : 'border-slate-200'
+                    }`}
                   />
+                  {generateErrors.vat_percentage && (
+                    <p className="text-[10px] font-semibold text-rose-600 mt-1">{generateErrors.vat_percentage}</p>
+                  )}
                 </div>
                 <div>
                   <label className="font-bold text-slate-700 block mb-1">VAT Amount (৳)</label>
@@ -504,7 +577,7 @@ export default function AdminBilling({ onSelectInvoice }) {
                   <strong>{formatBDT(baseRent)}</strong>
                 </div>
                 <div className="flex justify-between">
-                  <span>CAM Charge (Sq. Ft. × ৳{selectedUnit?.cam_rate_per_sqft || 15}):</span>
+                  <span>CAM Charge (Sq. Ft. &times; ৳{selectedUnit?.cam_rate_per_sqft || 15}):</span>
                   <strong>{formatBDT(camAmt)}</strong>
                 </div>
                 <div className="flex justify-between">
@@ -531,9 +604,10 @@ export default function AdminBilling({ onSelectInvoice }) {
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-amber-400 font-bold uppercase tracking-wider"
+                  disabled={generating}
+                  className="px-5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-amber-400 font-bold uppercase tracking-wider"
                 >
-                  Generate & Issue Bill
+                  {generating ? 'Issuing...' : 'Generate & Issue Bill'}
                 </button>
               </div>
             </form>
@@ -565,7 +639,7 @@ export default function AdminBilling({ onSelectInvoice }) {
                   {formatBDT(paymentInvoice.total_payable_bdt)}
                 </p>
                 <p className="text-[11px] text-slate-600 mt-1">
-                  Unit {paymentInvoice.unit?.unit_no} • {paymentInvoice.billing_month}
+                  Unit {paymentInvoice.unit?.unit_no} &bull; {paymentInvoice.billing_month}
                 </p>
               </div>
 
@@ -617,9 +691,10 @@ export default function AdminBilling({ onSelectInvoice }) {
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold uppercase tracking-wider"
+                  disabled={recordingPayment}
+                  className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold uppercase tracking-wider"
                 >
-                  Confirm & Mark Paid
+                  {recordingPayment ? 'Confirming...' : 'Confirm & Mark Paid'}
                 </button>
               </div>
             </form>

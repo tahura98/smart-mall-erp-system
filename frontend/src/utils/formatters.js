@@ -1,7 +1,4 @@
-/**
- * Total Office Center (TOC) Commercial ERP - Formatting Utilities
- * Standard Bangladeshi Currency (BDT ৳) and Date/Time helpers
- */
+
 
 export const formatBDT = (amount, showSymbol = true) => {
   const num = Number(amount) || 0;
