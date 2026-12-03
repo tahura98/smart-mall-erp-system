@@ -112,7 +112,8 @@ class AuthController extends Controller
     }
 
     /**
-     * Logout and revoke current token.
+     * Logout and revoke current o
+     * token.
      */
     public function logout(Request $request): JsonResponse
     {
@@ -124,9 +125,7 @@ class AuthController extends Controller
         ]);
     }
 
-    /**
-     * List all system users (restricted to super_admin and accounts_officer).
-     */
+    
     public function index(Request $request): JsonResponse
     {
         $query = User::query();
