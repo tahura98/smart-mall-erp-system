@@ -1,6 +1,12 @@
 import React, { useEffect } from 'react';
 import { X, Printer, Building2, CheckCircle2, Clock, AlertTriangle } from 'lucide-react';
-import { formatBDT, formatDate, formatDateTime } from '../../utils/formatters';
+import {
+  formatBDT,
+  formatDate,
+  formatDateTime,
+  formatPaymentMethod,
+  formatPaidByRole,
+} from '../../utils/formatters';
 
 export default function InvoicePrintModal({ invoice, onClose }) {
   useEffect(() => {
@@ -221,14 +227,21 @@ export default function InvoicePrintModal({ invoice, onClose }) {
 
           {/* Payment Information if Paid */}
           {invoice.status === 'Paid' && (
-            <div className="my-6 p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-xs">
-              <span className="text-[10px] font-bold text-emerald-700 uppercase tracking-wider block mb-1">
-                Official Money Receipt & Settlement Details
-              </span>
+            <div className="my-6 p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-xs space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-bold text-emerald-700 uppercase tracking-wider block">
+                  Official Money Receipt & Settlement Details
+                </span>
+                {invoice.paid_by_role && (
+                  <span className="text-[10px] font-bold text-emerald-800 px-2 py-0.5 rounded bg-emerald-100 border border-emerald-200">
+                    Recorded By: {formatPaidByRole(invoice.paid_by_role)}
+                  </span>
+                )}
+              </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-slate-800">
                 <div>
                   <span className="text-slate-500">Payment Channel:</span>
-                  <p className="font-bold text-emerald-900">{invoice.payment_method || 'Bank Transfer'}</p>
+                  <p className="font-bold text-emerald-900">{formatPaymentMethod(invoice.payment_method)}</p>
                 </div>
                 <div>
                   <span className="text-slate-500">Transaction / Cheque Ref:</span>
@@ -239,6 +252,11 @@ export default function InvoicePrintModal({ invoice, onClose }) {
                   <p className="font-bold text-emerald-900">{formatDateTime(invoice.paid_at || invoice.updated_at)}</p>
                 </div>
               </div>
+              {invoice.payment_notes && (
+                <p className="text-[11px] text-emerald-900 pt-1 border-t border-emerald-200/70">
+                  <strong>Notes:</strong> {invoice.payment_notes}
+                </p>
+              )}
             </div>
           )}
 

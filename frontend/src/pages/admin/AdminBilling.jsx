@@ -1,6 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import api from '../../api/axios';
-import { formatBDT } from '../../utils/formatters';
+import {
+  formatBDT,
+  formatPaymentMethod,
+  formatPaidByRole,
+} from '../../utils/formatters';
 import {
   validateMeterReadings,
   validateNonNegative,
@@ -15,10 +19,14 @@ import {
   X,
   Zap,
   Calculator,
+  Eye,
+  RefreshCw,
 } from 'lucide-react';
 import EmptyState from '../../components/common/EmptyState';
 import ToastBanner from '../../components/common/ToastBanner';
 import InvoicePrintModal from '../../components/common/InvoicePrintModal';
+import AdminRecordPaymentModal from '../../components/billing/AdminRecordPaymentModal';
+import PaymentProofModal from '../../components/billing/PaymentProofModal';
 
 export default function AdminBilling({ onSelectInvoice }) {
   const [invoices, setInvoices] = useState([]);
@@ -30,6 +38,7 @@ export default function AdminBilling({ onSelectInvoice }) {
   // Filters
   const [search, setSearch] = useState('');
   const [filterStatus, setFilterStatus] = useState('');
+  const [filterMethod, setFilterMethod] = useState('');
 
   // Generate Invoice Modal
   const [showGenerateModal, setShowGenerateModal] = useState(false);
@@ -44,16 +53,9 @@ export default function AdminBilling({ onSelectInvoice }) {
     vat_percentage: '5.00',
   });
 
-  // Record Payment Modal
+  // Payment, Proof & Print Modals
   const [paymentInvoice, setPaymentInvoice] = useState(null);
-  const [recordingPayment, setRecordingPayment] = useState(false);
-  const [paymentForm, setPaymentForm] = useState({
-    payment_method: 'bKash Corporate',
-    transaction_reference: '',
-    paid_at: new Date().toISOString().split('T')[0],
-  });
-
-  // Print Modal
+  const [proofInvoice, setProofInvoice] = useState(null);
   const [printModalInvoice, setPrintModalInvoice] = useState(null);
 
   const fetchData = async () => {
@@ -179,39 +181,30 @@ export default function AdminBilling({ onSelectInvoice }) {
     }
   };
 
-  const handleOpenPayment = (inv) => {
-    setPaymentInvoice(inv);
-    setPaymentForm({
-      payment_method: 'bKash Corporate',
-      transaction_reference: '',
-      paid_at: new Date().toISOString().split('T')[0],
-    });
-  };
-
-  const handleRecordPayment = async (e) => {
-    e.preventDefault();
-    setRecordingPayment(true);
-    try {
-      await api.post(`/invoices/${paymentInvoice.id}/payment`, paymentForm);
-      notify('success', `Payment confirmed for ${paymentInvoice.invoice_no}.`);
-      setPaymentInvoice(null);
-      fetchData();
-    } catch (err) {
-      notify('error', err.response?.data?.message || 'Failed to record payment.');
-    } finally {
-      setRecordingPayment(false);
-    }
-  };
-
   const filteredInvoices = invoices.filter((inv) => {
     const matchStatus = !filterStatus || inv.status === filterStatus;
+    const matchMethod = !filterMethod || inv.payment_method === filterMethod;
+    const q = search.toLowerCase();
     const matchSearch =
       !search ||
-      inv.invoice_no?.toLowerCase().includes(search.toLowerCase()) ||
-      inv.unit?.unit_no?.toLowerCase().includes(search.toLowerCase()) ||
-      inv.lease?.company_or_shop_name?.toLowerCase().includes(search.toLowerCase());
-    return matchStatus && matchSearch;
+      inv.invoice_no?.toLowerCase().includes(q) ||
+      inv.unit?.unit_no?.toLowerCase().includes(q) ||
+      inv.lease?.company_or_shop_name?.toLowerCase().includes(q) ||
+      inv.transaction_reference?.toLowerCase().includes(q);
+    return matchStatus && matchMethod && matchSearch;
   });
+
+  const getMethodBadgeClass = (method) => {
+    const m = String(method || '').toLowerCase();
+    if (m === 'online_banking') return 'bg-sky-50 text-sky-800 border-sky-200';
+    if (m === 'cheque') return 'bg-indigo-50 text-indigo-800 border-indigo-200';
+    if (m === 'cash') return 'bg-emerald-50 text-emerald-800 border-emerald-200';
+    return 'bg-slate-100 text-slate-700 border-slate-200';
+  };
+
+  const paidCount = invoices.filter((i) => i.status === 'Paid').length;
+  const unpaidCount = invoices.filter((i) => i.status === 'Unpaid').length;
+  const overdueCount = invoices.filter((i) => i.status === 'Overdue').length;
 
   return (
     <div className="space-y-6">
@@ -221,24 +214,34 @@ export default function AdminBilling({ onSelectInvoice }) {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-slate-200">
         <div>
           <h2 className="text-2xl font-black text-slate-900 tracking-tight">
-            Billing &amp; Sub-Meter Utility Engine
+            Billing &amp; Payment Reconciliation
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            Auto-calculate CAM, electricity consumption, and commercial VAT in Bangladeshi Taka (৳).
+            Generate BDT ৳ utility invoices, settle Cash/Cheque/Online payments with audit proof, and auto-sync Tenant self-payments.
           </p>
         </div>
 
-        <button
-          onClick={handleOpenGenerate}
-          disabled={units.length === 0}
-          className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-amber-400 text-xs font-bold uppercase tracking-wider transition-all shadow-sm active:scale-95"
-        >
-          <Plus className="w-4 h-4" />
-          Generate Monthly Bill
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={fetchData}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-50 transition-all"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 text-amber-600 ${loading ? 'animate-spin' : ''}`} />
+            Sync
+          </button>
+          <button
+            onClick={handleOpenGenerate}
+            disabled={units.length === 0}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-amber-400 text-xs font-bold uppercase tracking-wider transition-all shadow-sm active:scale-95"
+          >
+            <Plus className="w-4 h-4" />
+            Generate Monthly Bill
+          </button>
+        </div>
       </div>
 
-      {/* Financial Summary KPI Cards */}
+      {/* 4 Financial Reconciliation KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-sm">
           <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 block mb-1">
@@ -247,68 +250,97 @@ export default function AdminBilling({ onSelectInvoice }) {
           <div className="text-xl font-black text-slate-900">
             {formatBDT(summary.total_billed_bdt)}
           </div>
+          <p className="text-[11px] text-slate-500 mt-1">{invoices.length} Total Statements</p>
         </div>
 
-        <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-sm">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-600 block mb-1">
+        <div className="p-4 rounded-2xl bg-white border border-emerald-200/80 shadow-sm">
+          <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-700 block mb-1">
             Total Collected
           </span>
           <div className="text-xl font-black text-emerald-600">
             {formatBDT(summary.total_collected_bdt)}
           </div>
+          <p className="text-[11px] text-emerald-700 mt-1">{paidCount} Settled Invoices</p>
         </div>
 
-        <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-sm">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-amber-600 block mb-1">
+        <div className="p-4 rounded-2xl bg-white border border-amber-200/80 shadow-sm">
+          <span className="text-[11px] font-bold uppercase tracking-wider text-amber-700 block mb-1">
             Pending Collection
           </span>
           <div className="text-xl font-black text-amber-600">
-            {formatBDT(summary.total_unpaid_bdt)}
+            {formatBDT(summary.total_pending_bdt ?? (summary.total_unpaid_bdt || 0) + (summary.total_overdue_bdt || 0))}
           </div>
+          <p className="text-[11px] text-slate-500 mt-1">
+            Unpaid: {formatBDT(summary.total_unpaid_bdt)} &bull; Overdue: {formatBDT(summary.total_overdue_bdt)}
+          </p>
         </div>
 
-        <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-sm">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-rose-600 block mb-1">
-            Overdue Balance
+        <div className="p-4 rounded-2xl bg-white border border-sky-200/80 shadow-sm">
+          <span className="text-[11px] font-bold uppercase tracking-wider text-sky-700 block mb-1">
+            Online vs Cheque / Cash
           </span>
-          <div className="text-xl font-black text-rose-600">
-            {formatBDT(summary.total_overdue_bdt)}
+          <div className="text-sm font-black text-slate-900 mt-0.5 flex items-baseline justify-between">
+            <span className="text-sky-700">Online: {formatBDT(summary.paid_online_bdt)}</span>
           </div>
+          <div className="text-xs font-bold text-indigo-700 mt-0.5">
+            Cheque/Cash: {formatBDT(summary.paid_cheque_cash_bdt)}
+          </div>
+          <p className="text-[10px] text-slate-500 mt-1">
+            {summary.paid_online_count || 0} Online &bull; {summary.paid_cheque_cash_count || 0} Cheque/Cash
+          </p>
         </div>
       </div>
 
-      {/* Filter Bar */}
-      <div className="p-4 bg-white rounded-2xl border border-slate-200 flex flex-wrap items-center justify-between gap-3 shadow-sm">
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="relative min-w-[220px]">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+      {/* Filter Tabs + Search Bar */}
+      <div className="p-4 bg-white rounded-2xl border border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-3 shadow-sm">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {[
+            { id: '', label: `All (${invoices.length})` },
+            { id: 'Paid', label: `Paid (${paidCount})` },
+            { id: 'Unpaid', label: `Unpaid (${unpaidCount})` },
+            ...(overdueCount > 0 ? [{ id: 'Overdue', label: `Overdue (${overdueCount})` }] : []),
+          ].map((tab) => (
+            <button
+              key={tab.id || 'all'}
+              type="button"
+              onClick={() => setFilterStatus(tab.id)}
+              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all ${
+                filterStatus === tab.id
+                  ? 'bg-slate-900 text-amber-400 shadow-sm'
+                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          <select
+            value={filterMethod}
+            onChange={(e) => setFilterMethod(e.target.value)}
+            className="py-1.5 px-3 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-amber-500"
+          >
+            <option value="">All Payment Methods</option>
+            <option value="online_banking">Online Banking / MFS</option>
+            <option value="cheque">Cheque</option>
+            <option value="cash">Cash</option>
+          </select>
+
+          <div className="relative min-w-[230px]">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2" />
             <input
               type="text"
-              placeholder="Search Invoice #, Unit, Tenant..."
+              placeholder="Search Invoice #, Unit, Txn Ref..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               className="w-full pl-9 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-amber-500"
             />
           </div>
-
-          <select
-            value={filterStatus}
-            onChange={(e) => setFilterStatus(e.target.value)}
-            className="py-1.5 px-3 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-amber-500"
-          >
-            <option value="">All Bill Statuses</option>
-            <option value="Paid">Paid</option>
-            <option value="Unpaid">Unpaid</option>
-            <option value="Overdue">Overdue</option>
-          </select>
-        </div>
-
-        <div className="text-xs text-slate-500 font-medium">
-          <strong>{filteredInvoices.length}</strong> Statements issued
         </div>
       </div>
 
-      {/* Invoices Table */}
+      {/* Invoices Reconciliation Table */}
       {loading ? (
         <div className="bg-white rounded-2xl border border-slate-200 p-16 text-center text-xs text-slate-500 font-bold uppercase tracking-wider">
           Loading Commercial Billing Statements...
@@ -316,14 +348,14 @@ export default function AdminBilling({ onSelectInvoice }) {
       ) : filteredInvoices.length === 0 ? (
         <EmptyState
           icon={FileText}
-          title="No Commercial Bills Generated Yet"
+          title="No Commercial Bills Match This View"
           description={
             units.length === 0
               ? 'Create a unit in Space & Floors before generating monthly bills.'
-              : "Use the 'Generate Monthly Bill' button to issue an itemized billing statement for rented shops and suites."
+              : "Use the 'Generate Monthly Bill' button or adjust filters to inspect commercial invoices."
           }
-          actionText={units.length > 0 ? 'Generate First Bill' : undefined}
-          onAction={units.length > 0 ? handleOpenGenerate : undefined}
+          actionText={units.length > 0 && invoices.length === 0 ? 'Generate First Bill' : undefined}
+          onAction={units.length > 0 && invoices.length === 0 ? handleOpenGenerate : undefined}
         />
       ) : (
         <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm">
@@ -331,85 +363,133 @@ export default function AdminBilling({ onSelectInvoice }) {
             <table className="w-full text-left text-xs border-collapse">
               <thead>
                 <tr className="bg-slate-900 text-white font-bold uppercase tracking-wider">
-                  <th className="py-3 px-4">Invoice No</th>
+                  <th className="py-3 px-4">Invoice &amp; Period</th>
                   <th className="py-3 px-4">Demised Unit &amp; Tenant</th>
-                  <th className="py-3 px-4">Month</th>
-                  <th className="py-3 px-4 text-right">Rent (৳)</th>
-                  <th className="py-3 px-4 text-right">CAM (৳)</th>
-                  <th className="py-3 px-4 text-right">Electricity (৳)</th>
-                  <th className="py-3 px-4 text-right">VAT (৳)</th>
+                  <th className="py-3 px-4 text-right">Rent + CAM + Util.</th>
                   <th className="py-3 px-4 text-right">Total Payable (৳)</th>
                   <th className="py-3 px-4 text-center">Status</th>
-                  <th className="py-3 px-4 text-right">Actions</th>
+                  <th className="py-3 px-4">Payment Method &amp; Ref</th>
+                  <th className="py-3 px-4 text-right">Actions &amp; Proof</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {filteredInvoices.map((inv) => (
-                  <tr key={inv.id} className="hover:bg-slate-50/80 transition-colors">
-                    <td className="py-3 px-4 font-mono font-bold text-slate-900">
-                      {inv.invoice_no}
-                    </td>
-                    <td className="py-3 px-4">
-                      <div className="font-bold text-slate-800">
-                        Unit {inv.unit?.unit_no || 'N/A'}
-                      </div>
-                      <div className="text-[11px] text-slate-500">
-                        {inv.lease?.company_or_shop_name || 'Individual Lease'}
-                      </div>
-                    </td>
-                    <td className="py-3 px-4 text-slate-700 font-medium">
-                      {inv.billing_month}
-                    </td>
-                    <td className="py-3 px-4 text-right font-medium text-slate-800">
-                      {formatBDT(inv.rent_amount)}
-                    </td>
-                    <td className="py-3 px-4 text-right text-slate-600">
-                      {formatBDT(inv.cam_charge)}
-                    </td>
-                    <td className="py-3 px-4 text-right text-slate-600">
-                      {formatBDT(inv.electricity_bill)}
-                    </td>
-                    <td className="py-3 px-4 text-right text-slate-600">
-                      {formatBDT(inv.vat_amount)}
-                    </td>
-                    <td className="py-3 px-4 text-right font-black text-slate-950 text-sm">
-                      {formatBDT(inv.total_payable_bdt)}
-                    </td>
-                    <td className="py-3 px-4 text-center">
-                      <span
-                        className={`inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ${
-                          inv.status === 'Paid'
-                            ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
-                            : inv.status === 'Overdue'
-                            ? 'bg-rose-100 text-rose-800 border border-rose-300'
-                            : 'bg-amber-100 text-amber-800 border border-amber-300'
-                        }`}
-                      >
-                        {inv.status}
-                      </span>
-                    </td>
-                    <td className="py-3 px-4 text-right">
-                      <div className="flex items-center justify-end gap-1.5">
-                        <button
-                          onClick={() => (onSelectInvoice ? onSelectInvoice(inv) : setPrintModalInvoice(inv))}
-                          className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100"
-                          title="Print Official Tax Receipt"
+                {filteredInvoices.map((inv) => {
+                  const hasProof = Boolean(inv.payment_proof_path || inv.payment_proof_url);
+                  const roleLabel = formatPaidByRole(inv.paid_by_role);
+
+                  return (
+                    <tr key={inv.id} className="hover:bg-slate-50/80 transition-colors">
+                      <td className="py-3 px-4">
+                        <div className="font-mono font-bold text-slate-900">{inv.invoice_no}</div>
+                        <div className="text-[11px] text-slate-500">{inv.billing_month}</div>
+                      </td>
+
+                      <td className="py-3 px-4">
+                        <div className="font-bold text-slate-800">
+                          Unit {inv.unit?.unit_no || 'N/A'}
+                        </div>
+                        <div className="text-[11px] text-slate-500">
+                          {inv.lease?.company_or_shop_name || 'Individual Lease'}
+                        </div>
+                      </td>
+
+                      <td className="py-3 px-4 text-right text-[11px] text-slate-600">
+                        <div>Rent: {formatBDT(inv.rent_amount)}</div>
+                        <div>
+                          CAM: {formatBDT(inv.cam_charge)} &bull; Elec: {formatBDT(inv.electricity_bill)}
+                        </div>
+                        <div className="text-slate-500">VAT: {formatBDT(inv.vat_amount)}</div>
+                      </td>
+
+                      <td className="py-3 px-4 text-right font-black text-slate-950 text-sm">
+                        {formatBDT(inv.total_payable_bdt)}
+                      </td>
+
+                      <td className="py-3 px-4 text-center">
+                        <span
+                          className={`inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ${
+                            inv.status === 'Paid'
+                              ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                              : inv.status === 'Overdue'
+                              ? 'bg-rose-100 text-rose-800 border border-rose-300'
+                              : 'bg-amber-100 text-amber-800 border border-amber-300'
+                          }`}
                         >
-                          <Printer className="w-4 h-4" />
-                        </button>
-                        {inv.status !== 'Paid' && (
-                          <button
-                            onClick={() => handleOpenPayment(inv)}
-                            className="p-1.5 rounded-lg text-emerald-600 hover:bg-emerald-50"
-                            title="Record Payment"
-                          >
-                            <CreditCard className="w-4 h-4" />
-                          </button>
+                          {inv.status}
+                        </span>
+                      </td>
+
+                      <td className="py-3 px-4">
+                        {inv.status === 'Paid' ? (
+                          <div className="space-y-1">
+                            <div className="flex flex-wrap items-center gap-1">
+                              <span
+                                className={`inline-block px-2 py-0.5 rounded border text-[10px] font-bold ${getMethodBadgeClass(
+                                  inv.payment_method
+                                )}`}
+                              >
+                                {formatPaymentMethod(inv.payment_method)}
+                              </span>
+                              {roleLabel && (
+                                <span
+                                  className={`inline-block px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
+                                    inv.paid_by_role === 'tenant'
+                                      ? 'bg-amber-100 text-amber-900'
+                                      : 'bg-slate-100 text-slate-700'
+                                  }`}
+                                >
+                                  {roleLabel}
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[11px] font-mono text-slate-600">
+                              {inv.transaction_reference || 'No Ref'}
+                            </div>
+                          </div>
+                        ) : (
+                          <span className="text-[11px] text-slate-400 italic">Awaiting payment</span>
                         )}
-                      </div>
-                    </td>
-                  </tr>
-                ))}
+                      </td>
+
+                      <td className="py-3 px-4 text-right">
+                        <div className="flex items-center justify-end gap-1.5 flex-wrap">
+                          {hasProof && (
+                            <button
+                              type="button"
+                              onClick={() => setProofInvoice(inv)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200 font-bold text-[10px] uppercase tracking-wider transition-all"
+                              title="Inspect Uploaded Payment Proof"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                              View Proof
+                            </button>
+                          )}
+
+                          {inv.status !== 'Paid' && (
+                            <button
+                              type="button"
+                              onClick={() => setPaymentInvoice(inv)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[10px] uppercase tracking-wider transition-all shadow-sm"
+                              title="Record Cash, Cheque or Online Payment"
+                            >
+                              <CreditCard className="w-3.5 h-3.5" />
+                              Record Pay
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() => (onSelectInvoice ? onSelectInvoice(inv) : setPrintModalInvoice(inv))}
+                            className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100"
+                            title="Print Official Tax Receipt"
+                          >
+                            <Printer className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -474,7 +554,6 @@ export default function AdminBilling({ onSelectInvoice }) {
                 </div>
               </div>
 
-              {/* Sub-Meter Electricity Box */}
               <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
                 <div className="flex items-center gap-2 text-slate-900 font-bold">
                   <Zap className="w-4 h-4 text-amber-500" />
@@ -543,7 +622,6 @@ export default function AdminBilling({ onSelectInvoice }) {
                 </div>
               </div>
 
-              {/* VAT Field */}
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="font-bold text-slate-700 block mb-1">Commercial VAT (%)</label>
@@ -570,7 +648,6 @@ export default function AdminBilling({ onSelectInvoice }) {
                 </div>
               </div>
 
-              {/* Live Statement Summary Preview */}
               <div className="p-4 bg-amber-50/70 border border-amber-200 rounded-xl space-y-1.5 text-xs text-amber-950">
                 <div className="flex justify-between">
                   <span>Base Monthly Rent:</span>
@@ -615,91 +692,26 @@ export default function AdminBilling({ onSelectInvoice }) {
         </div>
       )}
 
-      {/* MODAL: RECORD PAYMENT */}
+      {/* ADMIN RECORD PAYMENT & PROOF MODAL */}
       {paymentInvoice && (
-        <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="relative w-full max-w-md bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden my-6">
-            <div className="flex items-center justify-between px-6 py-4 bg-slate-900 text-white border-b border-slate-800">
-              <h3 className="text-sm font-bold tracking-wider uppercase text-slate-100 flex items-center gap-2">
-                <CreditCard className="w-4 h-4 text-emerald-400" />
-                Record Remittance #{paymentInvoice.invoice_no}
-              </h3>
-              <button
-                onClick={() => setPaymentInvoice(null)}
-                className="p-1 rounded-lg text-slate-400 hover:text-white"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+        <AdminRecordPaymentModal
+          invoice={paymentInvoice}
+          onClose={() => setPaymentInvoice(null)}
+          onSuccess={(_, msg) => {
+            setPaymentInvoice(null);
+            notify('success', msg);
+            fetchData();
+          }}
+          onError={(msg) => notify('error', msg)}
+        />
+      )}
 
-            <form onSubmit={handleRecordPayment} className="p-6 space-y-4 text-xs">
-              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
-                <span className="text-[10px] text-slate-500 uppercase font-bold block">Payable Balance</span>
-                <p className="text-xl font-black text-slate-900 mt-0.5">
-                  {formatBDT(paymentInvoice.total_payable_bdt)}
-                </p>
-                <p className="text-[11px] text-slate-600 mt-1">
-                  Unit {paymentInvoice.unit?.unit_no} &bull; {paymentInvoice.billing_month}
-                </p>
-              </div>
-
-              <div>
-                <label className="font-bold text-slate-700 block mb-1">Payment Method *</label>
-                <select
-                  required
-                  value={paymentForm.payment_method}
-                  onChange={(e) => setPaymentForm({ ...paymentForm, payment_method: e.target.value })}
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-slate-900 font-semibold focus:ring-2 focus:ring-amber-500 focus:outline-none"
-                >
-                  <option value="bKash Corporate">bKash Corporate</option>
-                  <option value="Bank Transfer">Bank Transfer</option>
-                  <option value="Cash">Cash (Accounts Counter)</option>
-                  <option value="Cheque">Cheque / Pay Order</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="font-bold text-slate-700 block mb-1">Transaction Ref / Cheque No *</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="e.g. bKash TrxID #BL39420 or Cheque #928374"
-                  value={paymentForm.transaction_reference}
-                  onChange={(e) => setPaymentForm({ ...paymentForm, transaction_reference: e.target.value })}
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-slate-900 font-mono font-bold focus:ring-2 focus:ring-amber-500 focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="font-bold text-slate-700 block mb-1">Payment Settlement Date *</label>
-                <input
-                  type="date"
-                  required
-                  value={paymentForm.paid_at}
-                  onChange={(e) => setPaymentForm({ ...paymentForm, paid_at: e.target.value })}
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-slate-900 focus:ring-2 focus:ring-amber-500 focus:outline-none"
-                />
-              </div>
-
-              <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-200">
-                <button
-                  type="button"
-                  onClick={() => setPaymentInvoice(null)}
-                  className="px-4 py-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={recordingPayment}
-                  className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold uppercase tracking-wider"
-                >
-                  {recordingPayment ? 'Confirming...' : 'Confirm & Mark Paid'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+      {/* PAYMENT PROOF AUDIT MODAL */}
+      {proofInvoice && (
+        <PaymentProofModal
+          invoice={proofInvoice}
+          onClose={() => setProofInvoice(null)}
+        />
       )}
 
       {/* PRINT RECEIPT MODAL */}

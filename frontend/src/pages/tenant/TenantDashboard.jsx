@@ -2,7 +2,12 @@ import React, { useState, useEffect } from 'react';
 import Header from '../../components/common/Header';
 import api from '../../api/axios';
 import { useAuth } from '../../context/AuthContext';
-import { formatBDT, formatDate, formatDateTime } from '../../utils/formatters';
+import {
+  formatBDT,
+  formatDate,
+  formatDateTime,
+  formatPaymentMethod,
+} from '../../utils/formatters';
 import { extractApiErrors } from '../../utils/validators';
 import {
   Building2,
@@ -13,11 +18,15 @@ import {
   X,
   ShieldCheck,
   FileCheck,
+  CreditCard,
+  Eye,
 } from 'lucide-react';
 import EmptyState from '../../components/common/EmptyState';
 import ToastBanner from '../../components/common/ToastBanner';
 import InvoicePrintModal from '../../components/common/InvoicePrintModal';
 import LeaseAgreementModal from '../../components/agreements/LeaseAgreementModal';
+import TenantOnlinePayModal from '../../components/billing/TenantOnlinePayModal';
+import PaymentProofModal from '../../components/billing/PaymentProofModal';
 
 export default function TenantDashboard() {
   const { user } = useAuth();
@@ -27,12 +36,15 @@ export default function TenantDashboard() {
   const [leases, setLeases] = useState([]);
   const [invoices, setInvoices] = useState([]);
   const [tickets, setTickets] = useState([]);
+  const [invoiceFilter, setInvoiceFilter] = useState('');
   const [loading, setLoading] = useState(true);
   const [feedback, setFeedback] = useState(null);
 
-  // Print Modals
+  // Modals
   const [activePrintInvoice, setActivePrintInvoice] = useState(null);
   const [activeAgreementLease, setActiveAgreementLease] = useState(null);
+  const [onlinePayInvoice, setOnlinePayInvoice] = useState(null);
+  const [proofInvoice, setProofInvoice] = useState(null);
 
   // Submit Ticket Modal
   const [showTicketModal, setShowTicketModal] = useState(false);
@@ -117,6 +129,15 @@ export default function TenantDashboard() {
     }
   };
 
+  const filteredInvoices = invoices.filter((inv) => {
+    if (!invoiceFilter) return true;
+    if (invoiceFilter === 'Unpaid') return inv.status === 'Unpaid' || inv.status === 'Overdue';
+    return inv.status === invoiceFilter;
+  });
+
+  const paidInvoicesCount = invoices.filter((i) => i.status === 'Paid').length;
+  const unpaidInvoicesCount = invoices.filter((i) => i.status !== 'Paid').length;
+
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col font-sans">
       <div className="print:hidden">
@@ -142,16 +163,28 @@ export default function TenantDashboard() {
                 Total Office Center &bull; Unit {primaryLease?.unit?.unit_no || 'Assigned Commercial Space'} &bull; Agreement #{primaryLease?.agreement_no || 'TOC-CONFIRMED'}
               </p>
 
-              {primaryLease && (
-                <button
-                  type="button"
-                  onClick={() => setActiveAgreementLease(primaryLease)}
-                  className="mt-4 inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-xs uppercase tracking-wider transition-all shadow-md active:scale-95"
-                >
-                  <Printer className="w-4 h-4" />
-                  View / Print Official Lease Agreement
-                </button>
-              )}
+              <div className="mt-4 flex flex-wrap items-center gap-2.5">
+                {primaryLease && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveAgreementLease(primaryLease)}
+                    className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-xs uppercase tracking-wider transition-all shadow-md active:scale-95"
+                  >
+                    <Printer className="w-4 h-4" />
+                    View / Print Official Lease Agreement
+                  </button>
+                )}
+                {unpaidInvoicesCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('invoices')}
+                    className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs uppercase tracking-wider transition-all shadow-md active:scale-95"
+                  >
+                    <CreditCard className="w-4 h-4" />
+                    Pay {unpaidInvoicesCount} Due Bill{unpaidInvoicesCount > 1 ? 's' : ''} Online
+                  </button>
+                )}
+              </div>
             </div>
 
             <div className="bg-slate-800/90 border border-slate-700/80 rounded-xl p-4 min-w-[220px] text-right">
@@ -162,7 +195,7 @@ export default function TenantDashboard() {
                 {formatBDT(totalDue)}
               </div>
               <span className="text-[10px] text-slate-400 block mt-0.5">
-                {totalDue > 0 ? `${dashboardData?.due_invoices_count || 1} Statement(s) Pending` : 'All Bills Fully Settled'}
+                {totalDue > 0 ? `${dashboardData?.due_invoices_count || unpaidInvoicesCount} Statement(s) Pending` : 'All Bills Fully Settled'}
               </span>
             </div>
           </div>
@@ -191,7 +224,7 @@ export default function TenantDashboard() {
             }`}
           >
             <FileText className="w-4 h-4" />
-            <span>Invoices &amp; Money Receipts ({invoices.length})</span>
+            <span>Invoices &amp; Online Payment ({invoices.length})</span>
           </button>
 
           <button
@@ -223,7 +256,6 @@ export default function TenantDashboard() {
             ) : (
               <>
                 <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-                  {/* Space Specs */}
                   <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-6">
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                       <div>
@@ -292,7 +324,6 @@ export default function TenantDashboard() {
                       </div>
                     </div>
 
-                    {/* Legal Registration */}
                     <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2 text-xs">
                       <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
                         Bangladeshi Commercial Compliance
@@ -320,22 +351,21 @@ export default function TenantDashboard() {
                     </div>
                   </div>
 
-                  {/* Quick Remittance Instructions */}
                   <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-4">
                     <h3 className="text-base font-extrabold text-slate-900 tracking-tight flex items-center gap-2">
                       <ShieldCheck className="w-5 h-5 text-amber-500" />
                       Billing &amp; Remittance Guidelines
                     </h3>
                     <p className="text-xs text-slate-600 leading-relaxed">
-                      Total Office Center issues monthly utility &amp; rent statements on the 1st of every month. Payments are due by the 10th.
+                      Total Office Center issues monthly utility &amp; rent statements on the 1st of every month. You can settle unpaid invoices online via bKash, Nagad, or Bank BEFTN/NPSB for instant verification.
                     </p>
 
                     <div className="p-4 rounded-xl bg-amber-50/70 border border-amber-200 space-y-2 text-xs text-amber-950">
                       <span className="font-bold block">Accepted Payment Channels:</span>
                       <ul className="space-y-1 list-disc list-inside">
-                        <li><strong>bKash Corporate:</strong> Merchant # 01700-000000 (Counter Ref: Unit No)</li>
-                        <li><strong>Bank Transfer / BEFTN / NPSB:</strong> Prime Bank Ltd, Gulshan Branch</li>
-                        <li><strong>Accounts Counter:</strong> Cash or Pay Order at Level 2 Accounts Office</li>
+                        <li><strong>Online MFS:</strong> bKash / Nagad Merchant # 01700-000000</li>
+                        <li><strong>Bank Transfer (BEFTN / NPSB):</strong> Prime Bank Ltd, Gulshan Branch</li>
+                        <li><strong>Accounts Counter:</strong> Cash or Cheque at Level 2 Accounts Office</li>
                       </ul>
                     </div>
 
@@ -349,18 +379,15 @@ export default function TenantDashboard() {
                   </div>
                 </div>
 
-                {/* All My Lease Agreements Table */}
                 {leases.length > 0 && (
                   <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm">
-                    <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
-                      <div>
-                        <h3 className="text-sm font-extrabold text-slate-900 uppercase tracking-wider">
-                          My Commercial Lease Agreements ({leases.length})
-                        </h3>
-                        <p className="text-[11px] text-slate-500">
-                          Official executed contracts associated with your tenant account.
-                        </p>
-                      </div>
+                    <div className="px-6 py-4 border-b border-slate-200">
+                      <h3 className="text-sm font-extrabold text-slate-900 uppercase tracking-wider">
+                        My Commercial Lease Agreements ({leases.length})
+                      </h3>
+                      <p className="text-[11px] text-slate-500">
+                        Official executed contracts associated with your tenant account.
+                      </p>
                     </div>
                     <div className="overflow-x-auto">
                       <table className="w-full text-left text-xs border-collapse">
@@ -420,13 +447,39 @@ export default function TenantDashboard() {
           </div>
         )}
 
-        {/* TAB 2: INVOICES & RECEIPTS */}
+        {/* TAB 2: INVOICES, ONLINE PAY & RECEIPTS */}
         {activeTab === 'invoices' && (
           <div className="space-y-4">
-            {invoices.length === 0 ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 bg-white p-3.5 rounded-2xl border border-slate-200 shadow-sm">
+              <div className="flex items-center gap-1.5">
+                {[
+                  { id: '', label: `All (${invoices.length})` },
+                  { id: 'Unpaid', label: `Due / Unpaid (${unpaidInvoicesCount})` },
+                  { id: 'Paid', label: `Paid (${paidInvoicesCount})` },
+                ].map((tab) => (
+                  <button
+                    key={tab.id || 'all'}
+                    type="button"
+                    onClick={() => setInvoiceFilter(tab.id)}
+                    className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all ${
+                      invoiceFilter === tab.id
+                        ? 'bg-slate-900 text-amber-400'
+                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+              <span className="text-xs text-slate-500">
+                Click <strong>Pay Online</strong> to settle due invoices instantly via bKash, Nagad, or Bank Transfer.
+              </span>
+            </div>
+
+            {filteredInvoices.length === 0 ? (
               <EmptyState
                 icon={FileText}
-                title="No Billing Statements Issued Yet"
+                title="No Billing Statements Found"
                 description="Your commercial unit billing statements and official payment receipts will appear here automatically."
               />
             ) : (
@@ -435,65 +488,103 @@ export default function TenantDashboard() {
                   <table className="w-full text-left text-xs border-collapse">
                     <thead>
                       <tr className="bg-slate-900 text-white font-bold uppercase tracking-wider">
-                        <th className="py-3 px-4">Invoice No</th>
-                        <th className="py-3 px-4">Billing Month</th>
+                        <th className="py-3 px-4">Invoice &amp; Month</th>
                         <th className="py-3 px-4 text-right">Rent (৳)</th>
                         <th className="py-3 px-4 text-right">CAM (৳)</th>
-                        <th className="py-3 px-4 text-right">Electricity (৳)</th>
-                        <th className="py-3 px-4 text-right">VAT 5% (৳)</th>
+                        <th className="py-3 px-4 text-right">Elec + VAT (৳)</th>
                         <th className="py-3 px-4 text-right">Total (৳)</th>
                         <th className="py-3 px-4 text-center">Status</th>
-                        <th className="py-3 px-4 text-right">Official Receipt</th>
+                        <th className="py-3 px-4">Settlement Details</th>
+                        <th className="py-3 px-4 text-right">Actions</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                      {invoices.map((inv) => (
-                        <tr key={inv.id} className="hover:bg-slate-50/80 transition-colors">
-                          <td className="py-3 px-4 font-mono font-bold text-slate-900">
-                            {inv.invoice_no}
-                          </td>
-                          <td className="py-3 px-4 font-semibold text-slate-800">
-                            {inv.billing_month}
-                          </td>
-                          <td className="py-3 px-4 text-right text-slate-700">
-                            {formatBDT(inv.rent_amount)}
-                          </td>
-                          <td className="py-3 px-4 text-right text-slate-600">
-                            {formatBDT(inv.cam_charge)}
-                          </td>
-                          <td className="py-3 px-4 text-right text-slate-600">
-                            {formatBDT(inv.electricity_bill)}
-                          </td>
-                          <td className="py-3 px-4 text-right text-slate-600">
-                            {formatBDT(inv.vat_amount)}
-                          </td>
-                          <td className="py-3 px-4 text-right font-black text-slate-950">
-                            {formatBDT(inv.total_payable_bdt)}
-                          </td>
-                          <td className="py-3 px-4 text-center">
-                            <span
-                              className={`inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ${
-                                inv.status === 'Paid'
-                                  ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
-                                  : inv.status === 'Overdue'
-                                  ? 'bg-rose-100 text-rose-800 border border-rose-300'
-                                  : 'bg-amber-100 text-amber-800 border border-amber-300'
-                              }`}
-                            >
-                              {inv.status}
-                            </span>
-                          </td>
-                          <td className="py-3 px-4 text-right">
-                            <button
-                              onClick={() => setActivePrintInvoice(inv)}
-                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-amber-400 font-bold text-[11px] transition-all shadow-sm active:scale-95"
-                            >
-                              <Printer className="w-3.5 h-3.5" />
-                              Print Receipt
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
+                      {filteredInvoices.map((inv) => {
+                        const hasProof = Boolean(inv.payment_proof_path || inv.payment_proof_url);
+                        const elecVat = Number(inv.electricity_bill || 0) + Number(inv.vat_amount || 0);
+
+                        return (
+                          <tr key={inv.id} className="hover:bg-slate-50/80 transition-colors">
+                            <td className="py-3 px-4">
+                              <div className="font-mono font-bold text-slate-900">{inv.invoice_no}</div>
+                              <div className="text-[11px] text-slate-500">{inv.billing_month}</div>
+                            </td>
+                            <td className="py-3 px-4 text-right text-slate-700">
+                              {formatBDT(inv.rent_amount)}
+                            </td>
+                            <td className="py-3 px-4 text-right text-slate-600">
+                              {formatBDT(inv.cam_charge)}
+                            </td>
+                            <td className="py-3 px-4 text-right text-slate-600">
+                              {formatBDT(elecVat)}
+                            </td>
+                            <td className="py-3 px-4 text-right font-black text-slate-950">
+                              {formatBDT(inv.total_payable_bdt)}
+                            </td>
+                            <td className="py-3 px-4 text-center">
+                              <span
+                                className={`inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ${
+                                  inv.status === 'Paid'
+                                    ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                                    : inv.status === 'Overdue'
+                                    ? 'bg-rose-100 text-rose-800 border border-rose-300'
+                                    : 'bg-amber-100 text-amber-800 border border-amber-300'
+                                }`}
+                              >
+                                {inv.status}
+                              </span>
+                            </td>
+                            <td className="py-3 px-4">
+                              {inv.status === 'Paid' ? (
+                                <div>
+                                  <div className="font-bold text-slate-800 text-[11px]">
+                                    {formatPaymentMethod(inv.payment_method)}
+                                  </div>
+                                  <div className="font-mono text-[10px] text-slate-500">
+                                    {inv.transaction_reference || 'Confirmed'}
+                                  </div>
+                                </div>
+                              ) : (
+                                <span className="text-[11px] text-slate-400 italic">Payment Due</span>
+                              )}
+                            </td>
+                            <td className="py-3 px-4 text-right">
+                              <div className="flex items-center justify-end gap-1.5 flex-wrap">
+                                {inv.status !== 'Paid' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setOnlinePayInvoice(inv)}
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] transition-all shadow-sm active:scale-95"
+                                  >
+                                    <CreditCard className="w-3.5 h-3.5" />
+                                    Pay Online
+                                  </button>
+                                )}
+
+                                {hasProof && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setProofInvoice(inv)}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200 font-bold text-[11px]"
+                                  >
+                                    <Eye className="w-3.5 h-3.5" />
+                                    Proof
+                                  </button>
+                                )}
+
+                                <button
+                                  type="button"
+                                  onClick={() => setActivePrintInvoice(inv)}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-amber-400 font-bold text-[11px] transition-all shadow-sm active:scale-95"
+                                >
+                                  <Printer className="w-3.5 h-3.5" />
+                                  Receipt
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -684,6 +775,28 @@ export default function TenantDashboard() {
             </form>
           </div>
         </div>
+      )}
+
+      {/* TENANT ONLINE PAYMENT MODAL */}
+      {onlinePayInvoice && (
+        <TenantOnlinePayModal
+          invoice={onlinePayInvoice}
+          onClose={() => setOnlinePayInvoice(null)}
+          onSuccess={(_, msg) => {
+            setOnlinePayInvoice(null);
+            notify('success', msg);
+            fetchData();
+          }}
+          onError={(msg) => notify('error', msg)}
+        />
+      )}
+
+      {/* PAYMENT PROOF AUDIT MODAL */}
+      {proofInvoice && (
+        <PaymentProofModal
+          invoice={proofInvoice}
+          onClose={() => setProofInvoice(null)}
+        />
       )}
 
       {/* PRINT RECEIPT MODAL */}

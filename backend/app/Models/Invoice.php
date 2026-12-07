@@ -24,11 +24,16 @@ class Invoice extends Model
         'vat_percentage',
         'vat_amount',
         'total_payable_bdt',
-        'payment_method', // Bank Transfer, bKash Corporate, Cash, Cheque
+        'payment_method', // cash, cheque, online_banking
         'transaction_reference',
+        'payment_proof_path',
+        'paid_by_role', // accounts_officer, super_admin, tenant
+        'payment_notes',
         'status', // Unpaid, Paid, Overdue
         'paid_at',
     ];
+
+    protected $appends = ['payment_proof_url'];
 
     protected function casts(): array
     {
@@ -44,6 +49,23 @@ class Invoice extends Model
             'total_payable_bdt' => 'decimal:2',
             'paid_at' => 'datetime',
         ];
+    }
+
+    /**
+     * Public browser-accessible URL for uploaded payment proof (image or PDF).
+     */
+    public function getPaymentProofUrlAttribute(): ?string
+    {
+        if (empty($this->payment_proof_path)) {
+            return null;
+        }
+
+        $cleanPath = ltrim((string) $this->payment_proof_path, '/');
+        if (str_starts_with($cleanPath, 'storage/')) {
+            return '/' . $cleanPath;
+        }
+
+        return '/storage/' . $cleanPath;
     }
 
     /**

@@ -117,8 +117,13 @@ Route::middleware('auth:sanctum')->group(function () {
 
     Route::middleware('role:super_admin,accounts_officer')->group(function () {
         Route::post('/invoices', [InvoiceController::class, 'store']);
+        Route::post('/invoices/{id}/pay', [InvoiceController::class, 'recordPayment']);
         Route::post('/invoices/{id}/payment', [InvoiceController::class, 'recordPayment']);
         Route::post('/invoices/{id}/overdue', [InvoiceController::class, 'markOverdue']);
+    });
+
+    Route::middleware('role:tenant')->group(function () {
+        Route::post('/tenant/invoices/{id}/pay', [InvoiceController::class, 'tenantPay']);
     });
 
     Route::middleware('role:super_admin')->group(function () {

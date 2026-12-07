@@ -1,5 +1,3 @@
-
-
 export const formatBDT = (amount, showSymbol = true) => {
   const num = Number(amount) || 0;
   const formatted = num.toLocaleString('en-BD', {
@@ -43,5 +41,28 @@ export const formatDateTime = (dateString) => {
     });
   } catch {
     return dateString;
+  }
+};
+
+export const formatPaymentMethod = (method) => {
+  if (!method) return '—';
+  const normalized = String(method).toLowerCase();
+  if (normalized === 'cash') return 'Cash';
+  if (normalized === 'cheque') return 'Cheque';
+  if (normalized === 'online_banking') return 'Online Banking / MFS';
+  return method;
+};
+
+export const formatPaidByRole = (role) => {
+  if (!role) return null;
+  switch (role) {
+    case 'tenant':
+      return 'Tenant Self-Paid';
+    case 'accounts_officer':
+      return 'Accounts Officer';
+    case 'super_admin':
+      return 'Super Admin';
+    default:
+      return role;
   }
 };

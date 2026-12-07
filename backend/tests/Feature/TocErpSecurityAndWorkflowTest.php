@@ -11,7 +11,9 @@ use App\Models\Unit;
 use App\Models\User;
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
 class TocErpSecurityAndWorkflowTest extends TestCase
@@ -246,12 +248,15 @@ class TocErpSecurityAndWorkflowTest extends TestCase
         $this->assertEquals(5875.00, (float) $invRes->json('invoice.vat_amount'));
         $this->assertEquals(123375.00, (float) $invRes->json('invoice.total_payable_bdt'));
 
-        // Record payment
+        // Record payment via new reconciled /pay endpoint
         $invoiceId = $invRes->json('invoice.id');
-        $this->withToken($accToken)->postJson("/api/invoices/{$invoiceId}/payment", [
-            'payment_method' => 'bKash Corporate',
+        $this->asBearer($accToken)->postJson("/api/invoices/{$invoiceId}/pay", [
+            'payment_method' => 'online_banking',
             'transaction_reference' => 'TRX998877',
-        ])->assertStatus(200)->assertJsonPath('invoice.status', 'Paid');
+        ])->assertStatus(200)
+            ->assertJsonPath('invoice.status', 'Paid')
+            ->assertJsonPath('invoice.payment_method', 'online_banking')
+            ->assertJsonPath('invoice.paid_by_role', 'accounts_officer');
 
         // Verify Management Reports summary endpoint for accounts_officer (unfiltered & month-filtered)
         $reportRes = $this->asBearer($accToken)->getJson('/api/reports/summary');
@@ -422,5 +427,177 @@ class TocErpSecurityAndWorkflowTest extends TestCase
 
         // 6) Admin can read any lease agreement
         $this->asBearer($saToken)->getJson("/api/leases/{$leaseB->id}")->assertStatus(200);
+    }
+
+    public function test_accounts_proof_upload_and_tenant_online_payment_auto_sync(): void
+    {
+        Storage::fake('public');
+
+        $accounts = User::create([
+            'name' => 'Accounts Officer',
+            'email' => 'accounts.reconcile@totalofficecenter.com',
+            'role' => 'accounts_officer',
+            'password' => Hash::make('Staff@1234'),
+            'is_active' => true,
+        ]);
+
+        $tenantA = User::create([
+            'name' => 'Tenant Alpha',
+            'email' => 'alpha.pay@tenant.com',
+            'role' => 'tenant',
+            'password' => Hash::make('Tenant@1234'),
+            'is_active' => true,
+        ]);
+
+        $tenantB = User::create([
+            'name' => 'Tenant Beta',
+            'email' => 'beta.pay@tenant.com',
+            'role' => 'tenant',
+            'password' => Hash::make('Tenant@1234'),
+            'is_active' => true,
+        ]);
+
+        $floor = Floor::create([
+            'level_name' => 'Level 4',
+            'zone_type' => 'Corporate Office',
+            'block_code' => 'Main',
+        ]);
+
+        $unitA = Unit::create([
+            'unit_no' => 'Suite-401',
+            'floor_id' => $floor->id,
+            'unit_type' => 'Office Suite',
+            'size_sqft' => 800,
+            'base_rent_bdt' => 80000,
+            'cam_rate_per_sqft' => 15,
+            'status' => 'Occupied',
+        ]);
+
+        $leaseA = Lease::create([
+            'agreement_no' => 'TOC-LSE-2026-P01',
+            'unit_id' => $unitA->id,
+            'tenant_user_id' => $tenantA->id,
+            'company_or_shop_name' => 'Alpha Tech Ltd.',
+            'proprietor_name' => 'Alpha MD',
+            'phone_bd' => '01711223344',
+            'trade_license_no' => 'TRAD/DNCC/5555',
+            'tin_no' => '555555555555',
+            'security_deposit_bdt' => 160000,
+            'advance_rent_bdt' => 80000,
+            'start_date' => '2026-01-01',
+            'end_date' => '2026-12-31',
+            'status' => 'Active',
+        ]);
+
+        $inv1 = Invoice::create([
+            'invoice_no' => 'TOC-INV-202612-001',
+            'unit_id' => $unitA->id,
+            'lease_id' => $leaseA->id,
+            'billing_month' => 'December 2026',
+            'rent_amount' => 80000,
+            'cam_charge' => 12000,
+            'prev_meter_unit' => 0,
+            'curr_meter_unit' => 100,
+            'unit_rate' => 12.50,
+            'electricity_bill' => 1250,
+            'vat_percentage' => 5,
+            'vat_amount' => 4662.50,
+            'total_payable_bdt' => 97912.50,
+            'status' => 'Unpaid',
+        ]);
+
+        $inv2 = Invoice::create([
+            'invoice_no' => 'TOC-INV-202612-002',
+            'unit_id' => $unitA->id,
+            'lease_id' => $leaseA->id,
+            'billing_month' => 'January 2027',
+            'rent_amount' => 80000,
+            'cam_charge' => 12000,
+            'prev_meter_unit' => 100,
+            'curr_meter_unit' => 200,
+            'unit_rate' => 12.50,
+            'electricity_bill' => 1250,
+            'vat_percentage' => 5,
+            'vat_amount' => 4662.50,
+            'total_payable_bdt' => 97912.50,
+            'status' => 'Overdue',
+        ]);
+
+        $accToken = $accounts->createToken('acc')->plainTextToken;
+        $tokenA = $tenantA->createToken('tA')->plainTextToken;
+        $tokenB = $tenantB->createToken('tB')->plainTextToken;
+
+        // 1) Accounts validation: cheque requires transaction_reference & valid file mime
+        $this->asBearer($accToken)->postJson("/api/invoices/{$inv1->id}/pay", [
+            'payment_method' => 'cheque',
+        ])->assertStatus(422)->assertJsonValidationErrors(['transaction_reference']);
+
+        $badFile = UploadedFile::fake()->create('script.txt', 10, 'text/plain');
+        $this->asBearer($accToken)->post("/api/invoices/{$inv1->id}/pay", [
+            'payment_method' => 'cheque',
+            'transaction_reference' => 'CHQ-100293 - Prime Bank',
+            'payment_proof' => $badFile,
+        ], ['Accept' => 'application/json'])->assertStatus(422)->assertJsonValidationErrors(['payment_proof']);
+
+        // 2) Accounts Officer records cheque payment WITH uploaded proof image
+        $chequePhoto = UploadedFile::fake()->create('cheque_leaf.jpg', 120, 'image/jpeg');
+        $accPayRes = $this->asBearer($accToken)->post("/api/invoices/{$inv1->id}/pay", [
+            'payment_method' => 'cheque',
+            'transaction_reference' => 'CHQ-100293 - Prime Bank',
+            'payment_notes' => 'Deposited at Gulshan branch',
+            'payment_proof' => $chequePhoto,
+        ], ['Accept' => 'application/json']);
+
+        $accPayRes->assertStatus(200)
+            ->assertJsonPath('invoice.status', 'Paid')
+            ->assertJsonPath('invoice.payment_method', 'cheque')
+            ->assertJsonPath('invoice.paid_by_role', 'accounts_officer');
+
+        $storedProof1 = $accPayRes->json('invoice.payment_proof_path');
+        $this->assertNotEmpty($storedProof1);
+        Storage::disk('public')->assertExists($storedProof1);
+        $this->assertStringStartsWith('/storage/', $accPayRes->json('invoice.payment_proof_url'));
+
+        // 3) Tenant B cannot pay Tenant A's invoice (IDOR 403), and Tenant cannot call admin /pay (RBAC 403)
+        $this->asBearer($tokenB)->postJson("/api/tenant/invoices/{$inv2->id}/pay", [
+            'provider_name' => 'bKash',
+            'transaction_reference' => 'BK99911122',
+        ])->assertStatus(403);
+
+        $this->asBearer($tokenA)->postJson("/api/invoices/{$inv2->id}/pay", [
+            'payment_method' => 'cash',
+        ])->assertStatus(403);
+
+        // 4) Tenant A pays overdue invoice online with optional screenshot -> instant auto-paid sync
+        $screenshot = UploadedFile::fake()->create('bkash_trx.png', 90, 'image/png');
+        $tenantPayRes = $this->asBearer($tokenA)->post("/api/tenant/invoices/{$inv2->id}/pay", [
+            'provider_name' => 'bKash',
+            'transaction_reference' => 'BL88374920X',
+            'payment_notes' => 'Paid from company merchant wallet',
+            'payment_proof' => $screenshot,
+        ], ['Accept' => 'application/json']);
+
+        $tenantPayRes->assertStatus(200)
+            ->assertJsonPath('invoice.status', 'Paid')
+            ->assertJsonPath('invoice.payment_method', 'online_banking')
+            ->assertJsonPath('invoice.paid_by_role', 'tenant')
+            ->assertJsonPath('invoice.transaction_reference', 'bKash - BL88374920X');
+
+        $storedProof2 = $tenantPayRes->json('invoice.payment_proof_path');
+        $this->assertNotEmpty($storedProof2);
+        Storage::disk('public')->assertExists($storedProof2);
+
+        // Duplicate payment blocked with 422
+        $this->asBearer($tokenA)->postJson("/api/tenant/invoices/{$inv2->id}/pay", [
+            'provider_name' => 'bKash',
+            'transaction_reference' => 'BL88374920X',
+        ])->assertStatus(422);
+
+        // 5) Accounts Officer sees Tenant self-paid invoice immediately in /api/invoices & summary KPIs
+        $syncListRes = $this->asBearer($accToken)->getJson('/api/invoices');
+        $syncListRes->assertStatus(200)
+            ->assertJsonPath('summary.paid_online_count', 1)
+            ->assertJsonPath('summary.paid_cheque_cash_count', 1)
+            ->assertJsonPath('summary.total_pending_bdt', 0);
     }
 }

@@ -4,11 +4,14 @@ namespace App\Http\Controllers;
 
 use App\Http\Requests\RecordPaymentRequest;
 use App\Http\Requests\StoreInvoiceRequest;
+use App\Http\Requests\TenantPayInvoiceRequest;
 use App\Models\Invoice;
 use App\Services\BillingService;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 
 class InvoiceController extends Controller
 {
@@ -17,7 +20,7 @@ class InvoiceController extends Controller
     ) {}
 
     /**
-     * Display a listing of invoices with summaries (tenants isolated to their own invoices).
+     * Display a listing of invoices with reconciliation summaries (tenants isolated to their own invoices).
      */
     public function index(Request $request): JsonResponse
     {
@@ -38,13 +41,20 @@ class InvoiceController extends Controller
             $query->where('status', $request->status);
         }
 
+        if ($request->filled('payment_method')) {
+            $query->where('payment_method', $request->payment_method);
+        }
+
         if ($request->filled('unit_id')) {
             $query->where('unit_id', $request->unit_id);
         }
 
         if ($request->filled('search')) {
             $search = trim((string) $request->search);
-            $query->where('invoice_no', 'like', "%{$search}%");
+            $query->where(function ($q) use ($search) {
+                $q->where('invoice_no', 'like', "%{$search}%")
+                  ->orWhere('transaction_reference', 'like', "%{$search}%");
+            });
         }
 
         $summaryQuery = clone $query;
@@ -53,6 +63,26 @@ class InvoiceController extends Controller
         $totalUnpaid = (clone $summaryQuery)->where('status', 'Unpaid')->sum('total_payable_bdt');
         $totalOverdue = (clone $summaryQuery)->where('status', 'Overdue')->sum('total_payable_bdt');
 
+        $paidOnlineBdt = (clone $summaryQuery)
+            ->where('status', 'Paid')
+            ->whereIn('payment_method', ['online_banking', 'Bank Transfer', 'bKash Corporate'])
+            ->sum('total_payable_bdt');
+
+        $paidChequeCashBdt = (clone $summaryQuery)
+            ->where('status', 'Paid')
+            ->whereIn('payment_method', ['cash', 'cheque', 'Cash', 'Cheque'])
+            ->sum('total_payable_bdt');
+
+        $paidOnlineCount = (clone $summaryQuery)
+            ->where('status', 'Paid')
+            ->whereIn('payment_method', ['online_banking', 'Bank Transfer', 'bKash Corporate'])
+            ->count();
+
+        $paidChequeCashCount = (clone $summaryQuery)
+            ->where('status', 'Paid')
+            ->whereIn('payment_method', ['cash', 'cheque', 'Cash', 'Cheque'])
+            ->count();
+
         $invoices = $query->latest()->paginate(25);
 
         return response()->json([
@@ -60,8 +90,13 @@ class InvoiceController extends Controller
             'summary' => [
                 'total_billed_bdt' => round((float) $totalBilled, 2),
                 'total_collected_bdt' => round((float) $totalCollected, 2),
+                'total_pending_bdt' => round((float) ($totalUnpaid + $totalOverdue), 2),
                 'total_unpaid_bdt' => round((float) $totalUnpaid, 2),
                 'total_overdue_bdt' => round((float) $totalOverdue, 2),
+                'paid_online_bdt' => round((float) $paidOnlineBdt, 2),
+                'paid_cheque_cash_bdt' => round((float) $paidChequeCashBdt, 2),
+                'paid_online_count' => $paidOnlineCount,
+                'paid_cheque_cash_count' => $paidChequeCashCount,
             ],
             'invoices' => $invoices,
         ]);
@@ -106,16 +141,36 @@ class InvoiceController extends Controller
     }
 
     /**
-     * Record payment for an invoice.
+     * Accounts Officer / Super Admin payment settlement with optional proof file upload.
+     * Supports POST /api/invoices/{id}/pay (and alias /api/invoices/{id}/payment).
      */
     public function recordPayment(RecordPaymentRequest $request, int $id): JsonResponse
     {
         $invoice = Invoice::findOrFail($id);
+
+        if ($invoice->status === 'Paid') {
+            return response()->json([
+                'success' => false,
+                'message' => "Invoice {$invoice->invoice_no} is already marked as Paid.",
+            ], 422);
+        }
+
         $validated = $request->validated();
+        $proofPath = $invoice->payment_proof_path;
+
+        if ($request->hasFile('payment_proof')) {
+            if ($proofPath) {
+                Storage::disk('public')->delete($proofPath);
+            }
+            $proofPath = $request->file('payment_proof')->store('payment-proofs', 'public');
+        }
 
         $invoice->update([
             'payment_method' => $validated['payment_method'],
             'transaction_reference' => $validated['transaction_reference'] ?? null,
+            'payment_proof_path' => $proofPath,
+            'paid_by_role' => $request->user()?->role ?? 'accounts_officer',
+            'payment_notes' => $validated['payment_notes'] ?? null,
             'status' => 'Paid',
             'paid_at' => !empty($validated['paid_at']) ? Carbon::parse($validated['paid_at']) : Carbon::now(),
         ]);
@@ -125,6 +180,65 @@ class InvoiceController extends Controller
         return response()->json([
             'success' => true,
             'message' => "Payment of ৳{$invoice->total_payable_bdt} recorded via {$invoice->payment_method}.",
+            'invoice' => $invoice,
+        ]);
+    }
+
+    /**
+     * Tenant self-service online banking / MFS payment with instant auto-paid reconciliation.
+     * Route: POST /api/tenant/invoices/{id}/pay
+     */
+    public function tenantPay(TenantPayInvoiceRequest $request, int $id): JsonResponse
+    {
+        $user = $request->user();
+        $invoice = Invoice::with(['unit.floor', 'lease.tenant'])->findOrFail($id);
+
+        $ownsInvoice = $invoice->lease && (int) $invoice->lease->tenant_user_id === (int) $user->id;
+        if (!$ownsInvoice) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Forbidden. You are only authorized to pay invoices for your own leased unit.',
+            ], 403);
+        }
+
+        if ($invoice->status === 'Paid') {
+            return response()->json([
+                'success' => false,
+                'message' => "Invoice {$invoice->invoice_no} has already been settled.",
+            ], 422);
+        }
+
+        $validated = $request->validated();
+        $proofPath = $invoice->payment_proof_path;
+
+        if ($request->hasFile('payment_proof')) {
+            if ($proofPath) {
+                Storage::disk('public')->delete($proofPath);
+            }
+            $proofPath = $request->file('payment_proof')->store('payment-proofs', 'public');
+        }
+
+        $provider = $validated['provider_name'];
+        $trxRef = $validated['transaction_reference'];
+        $combinedRef = Str::contains(strtolower($trxRef), strtolower($provider))
+            ? Str::limit($trxRef, 191, '')
+            : Str::limit("{$provider} - {$trxRef}", 191, '');
+
+        $invoice->update([
+            'payment_method' => 'online_banking',
+            'transaction_reference' => $combinedRef,
+            'payment_proof_path' => $proofPath,
+            'paid_by_role' => 'tenant',
+            'payment_notes' => $validated['payment_notes'] ?? "Self-settled via {$provider}",
+            'status' => 'Paid',
+            'paid_at' => Carbon::now(),
+        ]);
+
+        $invoice->refresh()->load(['unit.floor', 'lease.tenant']);
+
+        return response()->json([
+            'success' => true,
+            'message' => "Online payment confirmed for Invoice {$invoice->invoice_no}. Receipt is now ready.",
             'invoice' => $invoice,
         ]);
     }
@@ -164,6 +278,10 @@ class InvoiceController extends Controller
                 'success' => false,
                 'message' => 'Paid invoices cannot be deleted for accounting audit compliance.',
             ], 422);
+        }
+
+        if ($invoice->payment_proof_path) {
+            Storage::disk('public')->delete($invoice->payment_proof_path);
         }
 
         $invoice->delete();
