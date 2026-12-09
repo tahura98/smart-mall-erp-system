@@ -27,44 +27,113 @@
   background: #94a3b8;
 }
 
-/* Enterprise Print Stylesheet for Reports, Invoices & Lease Agreements */
+/* Enterprise A4 Portrait Print Stylesheet (210mm x 297mm, 12mm margin -> 186mm printable width) */
 @page {
-  size: A4;
+  size: A4 portrait;
   margin: 12mm;
 }
 
 @media print {
-  body {
-    background: #ffffff !important;
-    color: #0f172a !important;
-    -webkit-print-color-adjust: exact;
-    print-color-adjust: exact;
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
   }
 
-  /* When printing a modal (Invoice Receipt or Lease Agreement), isolate modal content */
-  body.printing-modal #root > div > *:not(.fixed) {
+  html,
+  body {
+    width: 210mm !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    font-size: 11px !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  /* Hide app chrome: sidebars, headers, navs, toolbars, buttons */
+  aside,
+  header,
+  nav,
+  .print\:hidden {
     display: none !important;
   }
 
-  .printable-modal-sheet {
+  /* Ensure Framer Motion inline transforms/opacity never clip or offset printed views */
+  #root,
+  #root main,
+  #root main > div,
+  .print-a4-preview,
+  .print-a4-preview *,
+  .printable-modal-sheet,
+  .printable-modal-sheet * {
+    transform: none !important;
+    opacity: 1 !important;
+  }
+
+  /* When printing any modal (Invoice Receipt, Lease Agreement, Payment Proof), hide entire #root */
+  body.printing-modal #root {
+    display: none !important;
+  }
+
+  .print-modal-portal {
     position: static !important;
-    width: 100% !important;
-    max-width: 100% !important;
-    box-shadow: none !important;
-    border: none !important;
+    inset: auto !important;
+    overflow: visible !important;
+    display: block !important;
+    background: #ffffff !important;
+    padding: 0 !important;
     margin: 0 !important;
   }
 
-  table {
+  /* Constrain all printable A4 documents and reports to exact printable A4 width (210mm - 2*12mm = 186mm) */
+  .print-a4-preview,
+  .printable-modal-sheet {
+    position: static !important;
+    width: 100% !important;
+    max-width: 186mm !important;
+    margin: 0 auto !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    box-shadow: none !important;
+    border: none !important;
+    border-radius: 0 !important;
+    font-size: 11px !important;
+    overflow: visible !important;
+  }
+
+  .print-a4-preview .overflow-x-auto,
+  .printable-modal-sheet .overflow-x-auto {
+    overflow: visible !important;
+  }
+
+  .print-a4-preview table,
+  .printable-modal-sheet table {
+    width: 100% !important;
+    table-layout: auto !important;
+    font-size: 11px !important;
+    border-collapse: collapse !important;
     page-break-inside: auto;
   }
 
-  tr {
-    break-inside: avoid;
-    page-break-inside: avoid;
+  .print-a4-preview th,
+  .print-a4-preview td,
+  .printable-modal-sheet th,
+  .printable-modal-sheet td {
+    padding: 4px 6px !important;
+    word-break: break-word;
+  }
+
+  .print-a4-preview tr,
+  .printable-modal-sheet tr,
+  .break-inside-avoid {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
   }
 
   thead {
-    display: table-header-group;
+    display: table-header-group !important;
   }
 }

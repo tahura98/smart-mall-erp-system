@@ -1,8 +1,10 @@
 import React from 'react';
+import { motion } from 'framer-motion';
 import { useAuth } from '../../context/AuthContext';
-import { Building2, LogOut, User, ShieldCheck, Banknote } from 'lucide-react';
+import { Building2, LogOut } from 'lucide-react';
+import { GENTLE_SPRING } from '../../utils/motionConfig';
 
-export default function Header({ currentSection, onNavigate }) {
+export default function Header() {
   const { user, logout, role } = useAuth();
 
   const getRoleBadge = () => {
@@ -23,13 +25,16 @@ export default function Header({ currentSection, onNavigate }) {
   const badge = getRoleBadge();
 
   return (
-    <header className="sticky top-0 z-40 bg-slate-900 border-b border-slate-800 text-white shadow-xl shadow-slate-950/20">
-      {/* Top subtle gold accent strip */}
-      <div className="h-0.5 bg-gradient-to-r from-amber-600 via-amber-400 to-amber-600 w-full"></div>
+    <header className="sticky top-0 z-40 bg-slate-900 border-b border-slate-800 text-white shadow-xl shadow-slate-950/20 print:hidden">
+      <motion.div
+        animate={{ backgroundPosition: ['0% 50%', '100% 50%'] }}
+        transition={{ duration: 16, repeat: Infinity, repeatType: 'mirror', ease: 'easeInOut' }}
+        style={{ backgroundSize: '200% 100%' }}
+        className="h-0.5 bg-gradient-to-r from-amber-700 via-amber-300 to-amber-700 w-full"
+      />
 
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+      <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8">
         <div className="flex items-center justify-between h-16">
-          {/* Brand & Complex Title */}
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-slate-800 to-slate-950 border border-amber-500/30 flex items-center justify-center shadow-lg shadow-black/40">
               <Building2 className="w-5 h-5 text-amber-400" />
@@ -44,17 +49,12 @@ export default function Header({ currentSection, onNavigate }) {
                 </span>
               </div>
               <p className="text-[11px] text-slate-400 tracking-wide hidden sm:block">
-                Dhaka Premier Commercial Complex & Mall System
+                Dhaka Premier Commercial Complex &amp; Mall System
               </p>
             </div>
           </div>
 
-          {/* Right Section: Currency Badge, User Info, Logout */}
           <div className="flex items-center gap-3 sm:gap-4">
-            <div className="hidden md:flex items-center gap-1.5 px-3 py-1 rounded-full border-slate-700 text-xs text-slate-300 font-medium">
-            </div>
-
-            {/* User Profile Pill */}
             <div className="flex items-center gap-3 pl-2 sm:pl-4 border-l border-slate-800">
               <div className="text-right hidden sm:block">
                 <div className="text-xs font-bold text-white tracking-tight flex items-center justify-end gap-1.5">
@@ -71,14 +71,16 @@ export default function Header({ currentSection, onNavigate }) {
                 {user?.name?.charAt(0) || 'U'}
               </div>
 
-              {/* Logout Button */}
-              <button
+              <motion.button
+                whileHover={{ y: -1 }}
+                whileTap={{ scale: 0.96 }}
+                transition={GENTLE_SPRING}
                 onClick={logout}
                 title="Sign out of TOC ERP"
-                className="p-2 rounded-xl text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 border border-transparent hover:border-rose-500/20 transition-all active:scale-95"
+                className="p-2 rounded-xl text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 border border-transparent hover:border-rose-500/20 transition-colors duration-200"
               >
                 <LogOut className="w-4 h-4" />
-              </button>
+              </motion.button>
             </div>
           </div>
         </div>

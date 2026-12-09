@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
 import api from '../../api/axios';
 import { formatDate } from '../../utils/formatters';
 import { useAuth } from '../../context/AuthContext';
@@ -21,6 +22,14 @@ import {
 } from 'lucide-react';
 import EmptyState from '../../components/common/EmptyState';
 import ToastBanner from '../../components/common/ToastBanner';
+import {
+  StaggerGrid,
+  HoverCard,
+  AnimatedNumber,
+  MotionModal,
+  AnimatedTabs,
+} from '../../components/common/MotionPrimitives';
+import { TABLE_FADE } from '../../utils/motionConfig';
 
 export default function AdminStaff() {
   const { user: currentAuthUser, logout } = useAuth();
@@ -30,7 +39,6 @@ export default function AdminStaff() {
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState('');
 
-  // Add Staff Modal
   const [showAddModal, setShowAddModal] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [formErrors, setFormErrors] = useState({});
@@ -43,7 +51,6 @@ export default function AdminStaff() {
     is_active: true,
   });
 
-  // Success Created Modal
   const [createdCredentials, setCreatedCredentials] = useState(null);
   const [copied, setCopied] = useState(false);
 
@@ -219,102 +226,80 @@ export default function AdminStaff() {
           </p>
         </div>
 
-        <button
+        <motion.button
+          whileTap={{ scale: 0.97 }}
           onClick={() => handleOpenAddModal('accounts_officer')}
-          className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-amber-400 text-xs font-bold transition-all shadow-md shadow-slate-900/10 active:scale-95"
+          className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-amber-400 text-xs font-bold transition-all shadow-md shadow-slate-900/10"
         >
           <UserPlus className="w-4 h-4" />
           Add Staff User
-        </button>
+        </motion.button>
       </div>
 
       {/* 4 KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white p-4 rounded-2xl border border-slate-200/90 shadow-sm flex items-center gap-3">
+      <StaggerGrid className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <HoverCard className="bg-white p-4 rounded-2xl border border-slate-200/90 shadow-sm flex items-center gap-3">
           <div className="w-10 h-10 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center font-bold">
             <Users className="w-5 h-5 text-slate-800" />
           </div>
           <div>
             <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Total Users</p>
-            <p className="text-xl font-black text-slate-900">{totalUsers}</p>
+            <p className="text-xl font-black text-slate-900">
+              <AnimatedNumber value={totalUsers} />
+            </p>
           </div>
-        </div>
+        </HoverCard>
 
-        <div className="bg-white p-4 rounded-2xl border border-emerald-100 shadow-sm flex items-center gap-3">
+        <HoverCard className="bg-white p-4 rounded-2xl border border-emerald-100 shadow-sm flex items-center gap-3">
           <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center font-bold">
             <ShieldCheck className="w-5 h-5 text-emerald-600" />
           </div>
           <div>
             <p className="text-[11px] font-bold text-emerald-600 uppercase tracking-wider">Accounts Officers</p>
-            <p className="text-xl font-black text-slate-900">{accountsOfficersCount}</p>
+            <p className="text-xl font-black text-slate-900">
+              <AnimatedNumber value={accountsOfficersCount} />
+            </p>
           </div>
-        </div>
+        </HoverCard>
 
-        <div className="bg-white p-4 rounded-2xl border border-indigo-100 shadow-sm flex items-center gap-3">
+        <HoverCard className="bg-white p-4 rounded-2xl border border-indigo-100 shadow-sm flex items-center gap-3">
           <div className="w-10 h-10 rounded-xl bg-indigo-50 text-indigo-700 flex items-center justify-center font-bold">
             <KeyRound className="w-5 h-5 text-indigo-600" />
           </div>
           <div>
             <p className="text-[11px] font-bold text-indigo-600 uppercase tracking-wider">Parking Operators</p>
-            <p className="text-xl font-black text-slate-900">{parkingOperatorsCount}</p>
+            <p className="text-xl font-black text-slate-900">
+              <AnimatedNumber value={parkingOperatorsCount} />
+            </p>
           </div>
-        </div>
+        </HoverCard>
 
-        <div className="bg-white p-4 rounded-2xl border border-sky-100 shadow-sm flex items-center gap-3">
+        <HoverCard className="bg-white p-4 rounded-2xl border border-sky-100 shadow-sm flex items-center gap-3">
           <div className="w-10 h-10 rounded-xl bg-sky-50 text-sky-700 flex items-center justify-center font-bold">
             <User className="w-5 h-5 text-sky-600" />
           </div>
           <div>
             <p className="text-[11px] font-bold text-sky-600 uppercase tracking-wider">Registered Tenants</p>
-            <p className="text-xl font-black text-slate-900">{tenantsCount}</p>
+            <p className="text-xl font-black text-slate-900">
+              <AnimatedNumber value={tenantsCount} />
+            </p>
           </div>
-        </div>
-      </div>
+        </HoverCard>
+      </StaggerGrid>
 
       {/* Filter and Search Bar */}
       <div className="bg-white p-4 rounded-2xl border border-slate-200/90 shadow-sm flex flex-col md:flex-row gap-3 items-center justify-between">
-        <div className="flex items-center gap-2 w-full md:w-auto overflow-x-auto">
-          <button
-            onClick={() => setRoleFilter('')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap ${
-              roleFilter === ''
-                ? 'bg-slate-900 text-amber-400'
-                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-            }`}
-          >
-            All Accounts ({totalUsers})
-          </button>
-          <button
-            onClick={() => setRoleFilter('accounts_officer')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap ${
-              roleFilter === 'accounts_officer'
-                ? 'bg-emerald-700 text-white'
-                : 'bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
-            }`}
-          >
-            Accounts Officers ({accountsOfficersCount})
-          </button>
-          <button
-            onClick={() => setRoleFilter('parking_operator')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap ${
-              roleFilter === 'parking_operator'
-                ? 'bg-indigo-700 text-white'
-                : 'bg-indigo-50 text-indigo-800 hover:bg-indigo-100'
-            }`}
-          >
-            Parking Operators ({parkingOperatorsCount})
-          </button>
-          <button
-            onClick={() => setRoleFilter('tenant')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap ${
-              roleFilter === 'tenant'
-                ? 'bg-sky-700 text-white'
-                : 'bg-sky-50 text-sky-800 hover:bg-sky-100'
-            }`}
-          >
-            Tenants ({tenantsCount})
-          </button>
-        </div>
+        <AnimatedTabs
+          layoutId="staffRoleFilterPill"
+          activeId={roleFilter}
+          onChange={setRoleFilter}
+          tabs={[
+            { id: '', label: `All Accounts (${totalUsers})` },
+            { id: 'accounts_officer', label: `Accounts Officers (${accountsOfficersCount})` },
+            { id: 'parking_operator', label: `Parking Operators (${parkingOperatorsCount})` },
+            { id: 'tenant', label: `Tenants (${tenantsCount})` },
+          ]}
+        />
 
         <div className="relative w-full md:w-72">
           <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -359,262 +344,281 @@ export default function AdminStaff() {
                   <th className="py-3 px-4 text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 text-slate-700">
-                {filteredUsers.map((u) => {
-                  const isPrimaryAdmin = u.email === 'admin@totalofficecenter.com';
-                  const isCurrentSession = u.email === currentAuthUser?.email;
+              <AnimatePresence mode="wait">
+                <motion.tbody
+                  key={`${roleFilter}-${search}`}
+                  initial={TABLE_FADE.initial}
+                  animate={TABLE_FADE.animate}
+                  exit={TABLE_FADE.exit}
+                  transition={TABLE_FADE.transition}
+                  className="divide-y divide-slate-100 text-slate-700"
+                >
+                  {filteredUsers.map((u) => {
+                    const isPrimaryAdmin = u.email === 'admin@totalofficecenter.com';
+                    const isCurrentSession = u.email === currentAuthUser?.email;
 
-                  return (
-                    <tr key={u.id} className="hover:bg-slate-50/60 transition-colors">
-                      <td className="py-3.5 px-4 font-medium">
-                        <div className="flex items-center gap-3">
-                          <div className="w-8 h-8 rounded-xl bg-slate-900 text-amber-400 flex items-center justify-center font-bold text-xs uppercase shadow-sm">
-                            {u.name?.charAt(0) || 'U'}
+                    return (
+                      <tr
+                        key={u.id}
+                        className="hover:bg-slate-50/90 transition-colors duration-150"
+                      >
+                        <td className="py-3.5 px-4 font-medium">
+                          <div className="flex items-center gap-3">
+                            <div className="w-8 h-8 rounded-xl bg-slate-900 text-amber-400 flex items-center justify-center font-bold text-xs uppercase shadow-sm">
+                              {u.name?.charAt(0) || 'U'}
+                            </div>
+                            <div>
+                              <span className="font-bold text-slate-900 flex items-center gap-1.5">
+                                {u.name}
+                                {isPrimaryAdmin && (
+                                  <span className="text-[9px] px-1.5 py-0.2 rounded bg-amber-200 text-amber-900 font-extrabold uppercase">
+                                    Primary
+                                  </span>
+                                )}
+                                {isCurrentSession && (
+                                  <span className="text-[9px] px-1.5 py-0.2 rounded bg-slate-200 text-slate-800 font-bold uppercase">
+                                    You
+                                  </span>
+                                )}
+                              </span>
+                              <span className="text-[11px] text-slate-400 font-mono">{u.email}</span>
+                            </div>
                           </div>
-                          <div>
-                            <span className="font-bold text-slate-900 block flex items-center gap-1.5">
-                              {u.name}
-                              {isPrimaryAdmin && (
-                                <span className="text-[9px] px-1.5 py-0.2 rounded bg-amber-200 text-amber-900 font-extrabold uppercase">
-                                  Primary
-                                </span>
-                              )}
-                              {isCurrentSession && (
-                                <span className="text-[9px] px-1.5 py-0.2 rounded bg-slate-200 text-slate-800 font-bold uppercase">
-                                  You
-                                </span>
-                              )}
-                            </span>
-                            <span className="text-[11px] text-slate-400 font-mono">{u.email}</span>
-                          </div>
-                        </div>
-                      </td>
+                        </td>
 
-                      <td className="py-3.5 px-4 text-slate-600 font-mono text-[11px]">
-                        {u.phone || '—'}
-                      </td>
+                        <td className="py-3.5 px-4 text-slate-600 font-mono text-[11px]">
+                          {u.phone || '—'}
+                        </td>
 
-                      <td className="py-3.5 px-4">{getRoleBadge(u.role)}</td>
+                        <td className="py-3.5 px-4">{getRoleBadge(u.role)}</td>
 
-                      <td className="py-3.5 px-4">
-                        <span
-                          className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                            u.is_active
-                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                              : 'bg-rose-50 text-rose-700 border border-rose-200'
-                          }`}
-                        >
+                        <td className="py-3.5 px-4">
                           <span
-                            className={`w-1.5 h-1.5 rounded-full ${
-                              u.is_active ? 'bg-emerald-500' : 'bg-rose-500'
+                            className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                              u.is_active
+                                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                : 'bg-rose-50 text-rose-700 border border-rose-200'
                             }`}
-                          ></span>
-                          {u.is_active ? 'Active' : 'Disabled'}
-                        </span>
-                      </td>
-
-                      <td className="py-3.5 px-4 text-slate-500 text-[11px]">
-                        {formatDate(u.created_at)}
-                      </td>
-
-                      <td className="py-3.5 px-4 text-right">
-                        <div className="flex items-center justify-end gap-1.5">
-                          {!isPrimaryAdmin && (
-                            <button
-                              onClick={() => handleToggleStatus(u)}
-                              className={`px-2.5 py-1 rounded-lg text-[10px] font-bold border transition-all ${
-                                u.is_active
-                                  ? 'border-slate-200 text-slate-600 hover:bg-slate-100 hover:text-rose-600'
-                                  : 'border-emerald-300 text-emerald-700 bg-emerald-50 hover:bg-emerald-100'
+                          >
+                            <span
+                              className={`w-1.5 h-1.5 rounded-full ${
+                                u.is_active ? 'bg-emerald-500' : 'bg-rose-500'
                               }`}
-                            >
-                              {u.is_active ? 'Deactivate' : 'Activate'}
-                            </button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
+                            ></span>
+                            {u.is_active ? 'Active' : 'Disabled'}
+                          </span>
+                        </td>
+
+                        <td className="py-3.5 px-4 text-slate-500 text-[11px]">
+                          {formatDate(u.created_at)}
+                        </td>
+
+                        <td className="py-3.5 px-4 text-right">
+                          <div className="flex items-center justify-end gap-1.5">
+                            {!isPrimaryAdmin && (
+                              <motion.button
+                                whileTap={{ scale: 0.96 }}
+                                onClick={() => handleToggleStatus(u)}
+                                className={`px-2.5 py-1 rounded-lg text-[10px] font-bold border transition-all ${
+                                  u.is_active
+                                    ? 'border-slate-200 text-slate-600 hover:bg-slate-100 hover:text-rose-600'
+                                    : 'border-emerald-300 text-emerald-700 bg-emerald-50 hover:bg-emerald-100'
+                                }`}
+                              >
+                                {u.is_active ? 'Deactivate' : 'Activate'}
+                              </motion.button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </motion.tbody>
+              </AnimatePresence>
             </table>
           </div>
         )}
       </div>
 
       {/* Add Staff Modal */}
-      {showAddModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm animate-fadeIn">
-          <div className="bg-white rounded-3xl max-w-md w-full shadow-2xl border border-slate-200 overflow-hidden">
-            <div className="p-6 bg-slate-900 text-white flex items-center justify-between border-b border-slate-800">
-              <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-xl bg-amber-500/20 text-amber-400 flex items-center justify-center border border-amber-500/30">
-                  <UserPlus className="w-5 h-5" />
-                </div>
-                <div>
-                  <h3 className="text-base font-extrabold uppercase tracking-wide">Add New Staff Account</h3>
-                  <p className="text-xs text-slate-400">Register employee credentials for TOC complex</p>
-                </div>
-              </div>
-              <button
-                onClick={() => setShowAddModal(false)}
-                className="text-slate-400 hover:text-white transition-colors"
-              >
-                <X className="w-5 h-5" />
-              </button>
+      <MotionModal
+        isOpen={showAddModal}
+        onClose={() => setShowAddModal(false)}
+        maxWidthClass="max-w-md"
+      >
+        <div className="p-6 bg-slate-900 text-white flex items-center justify-between border-b border-slate-800">
+          <div className="flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-xl bg-amber-500/20 text-amber-400 flex items-center justify-center border border-amber-500/30">
+              <UserPlus className="w-5 h-5" />
             </div>
-
-            <form onSubmit={handleCreateStaff} noValidate className="p-6 space-y-4 text-xs">
-              <div>
-                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-700 mb-1">
-                  Full Name *
-                </label>
-                <div className="relative">
-                  <User className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    required
-                    placeholder="e.g. Tanvir Ahmed"
-                    value={staffForm.name}
-                    onChange={(e) => {
-                      setStaffForm({ ...staffForm, name: e.target.value });
-                      setFormErrors((p) => ({ ...p, name: undefined }));
-                    }}
-                    className={`w-full pl-9 pr-3 py-2 bg-slate-50 border rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500 font-medium ${
-                      formErrors.name ? 'border-rose-500' : 'border-slate-200'
-                    }`}
-                  />
-                </div>
-                {formErrors.name && (
-                  <p className="text-[10px] font-semibold text-rose-600 mt-1">{formErrors.name}</p>
-                )}
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-700 mb-1">
-                  Corporate Work Email *
-                </label>
-                <div className="relative">
-                  <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="email"
-                    required
-                    placeholder="e.g. tanvir.accounts@totalofficecenter.com"
-                    value={staffForm.email}
-                    onChange={(e) => {
-                      setStaffForm({ ...staffForm, email: e.target.value });
-                      setFormErrors((p) => ({ ...p, email: undefined }));
-                    }}
-                    className={`w-full pl-9 pr-3 py-2 bg-slate-50 border rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500 font-medium ${
-                      formErrors.email ? 'border-rose-500' : 'border-slate-200'
-                    }`}
-                  />
-                </div>
-                {formErrors.email && (
-                  <p className="text-[10px] font-semibold text-rose-600 mt-1">{formErrors.email}</p>
-                )}
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-700 mb-1">
-                  Bangladeshi Mobile Phone
-                </label>
-                <div className="relative">
-                  <Phone className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    placeholder="+88017XXXXXXXX"
-                    value={staffForm.phone}
-                    onChange={(e) => {
-                      setStaffForm({ ...staffForm, phone: e.target.value });
-                      const err = validateBDPhone(e.target.value, false);
-                      setFormErrors((p) => ({ ...p, phone: err || undefined }));
-                    }}
-                    className={`w-full pl-9 pr-3 py-2 bg-slate-50 border rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500 font-mono font-medium ${
-                      formErrors.phone ? 'border-rose-500' : 'border-slate-200'
-                    }`}
-                  />
-                </div>
-                {formErrors.phone && (
-                  <p className="text-[10px] font-semibold text-rose-600 mt-1">{formErrors.phone}</p>
-                )}
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-700 mb-1">
-                  Assigned Operational Role *
-                </label>
-                <select
-                  required
-                  value={staffForm.role}
-                  onChange={(e) => setStaffForm({ ...staffForm, role: e.target.value })}
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500 font-bold"
-                >
-                  <option value="accounts_officer">Accounts Officer (Billing, CAM &amp; Financial Invoices)</option>
-                  <option value="parking_operator">Parking Operator (Basement Terminal Check-In &amp; Tariff)</option>
-                  <option value="super_admin">Super Admin (Full Administrative Complex Authority)</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-700 mb-1">
-                  Default Login Password *
-                </label>
-                <div className="relative">
-                  <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    required
-                    value={staffForm.password}
-                    onChange={(e) => {
-                      setStaffForm({ ...staffForm, password: e.target.value });
-                      setFormErrors((p) => ({ ...p, password: undefined }));
-                    }}
-                    className={`w-full pl-9 pr-3 py-2 bg-slate-50 border rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500 font-mono font-bold ${
-                      formErrors.password ? 'border-rose-500' : 'border-slate-200'
-                    }`}
-                  />
-                </div>
-                {formErrors.password && (
-                  <p className="text-[10px] font-semibold text-rose-600 mt-1">{formErrors.password}</p>
-                )}
-              </div>
-
-              <div className="pt-3 border-t border-slate-100 flex items-center justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setShowAddModal(false)}
-                  className="px-4 py-2.5 rounded-xl border border-slate-200 text-slate-700 text-xs font-bold hover:bg-slate-50 transition-colors"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-amber-400 text-xs font-bold uppercase tracking-wider shadow-md shadow-slate-900/10 transition-all flex items-center gap-1.5"
-                >
-                  {submitting ? (
-                    <>
-                      <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                      Creating...
-                    </>
-                  ) : (
-                    <>
-                      <CheckCircle2 className="w-3.5 h-3.5" />
-                      Register Account
-                    </>
-                  )}
-                </button>
-              </div>
-            </form>
+            <div>
+              <h3 className="text-base font-extrabold uppercase tracking-wide">Add New Staff Account</h3>
+              <p className="text-xs text-slate-400">Register employee credentials for TOC complex</p>
+            </div>
           </div>
+          <button
+            onClick={() => setShowAddModal(false)}
+            className="text-slate-400 hover:text-white transition-colors"
+          >
+            <X className="w-5 h-5" />
+          </button>
         </div>
-      )}
+
+        <form onSubmit={handleCreateStaff} noValidate className="p-6 space-y-4 text-xs">
+          <div>
+            <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-700 mb-1">
+              Full Name *
+            </label>
+            <div className="relative">
+              <User className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                required
+                placeholder="e.g. Tanvir Ahmed"
+                value={staffForm.name}
+                onChange={(e) => {
+                  setStaffForm({ ...staffForm, name: e.target.value });
+                  setFormErrors((p) => ({ ...p, name: undefined }));
+                }}
+                className={`w-full pl-9 pr-3 py-2 bg-slate-50 border rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500 font-medium ${
+                  formErrors.name ? 'border-rose-500' : 'border-slate-200'
+                }`}
+              />
+            </div>
+            {formErrors.name && (
+              <p className="text-[10px] font-semibold text-rose-600 mt-1">{formErrors.name}</p>
+            )}
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-700 mb-1">
+              Corporate Work Email *
+            </label>
+            <div className="relative">
+              <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="email"
+                required
+                placeholder="e.g. tanvir.accounts@totalofficecenter.com"
+                value={staffForm.email}
+                onChange={(e) => {
+                  setStaffForm({ ...staffForm, email: e.target.value });
+                  setFormErrors((p) => ({ ...p, email: undefined }));
+                }}
+                className={`w-full pl-9 pr-3 py-2 bg-slate-50 border rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500 font-medium ${
+                  formErrors.email ? 'border-rose-500' : 'border-slate-200'
+                }`}
+              />
+            </div>
+            {formErrors.email && (
+              <p className="text-[10px] font-semibold text-rose-600 mt-1">{formErrors.email}</p>
+            )}
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-700 mb-1">
+              Bangladeshi Mobile Phone
+            </label>
+            <div className="relative">
+              <Phone className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                placeholder="+88017XXXXXXXX"
+                value={staffForm.phone}
+                onChange={(e) => {
+                  setStaffForm({ ...staffForm, phone: e.target.value });
+                  const err = validateBDPhone(e.target.value, false);
+                  setFormErrors((p) => ({ ...p, phone: err || undefined }));
+                }}
+                className={`w-full pl-9 pr-3 py-2 bg-slate-50 border rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500 font-mono font-medium ${
+                  formErrors.phone ? 'border-rose-500' : 'border-slate-200'
+                }`}
+              />
+            </div>
+            {formErrors.phone && (
+              <p className="text-[10px] font-semibold text-rose-600 mt-1">{formErrors.phone}</p>
+            )}
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-700 mb-1">
+              Assigned Operational Role *
+            </label>
+            <select
+              required
+              value={staffForm.role}
+              onChange={(e) => setStaffForm({ ...staffForm, role: e.target.value })}
+              className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500 font-bold"
+            >
+              <option value="accounts_officer">Accounts Officer (Billing, CAM &amp; Financial Invoices)</option>
+              <option value="parking_operator">Parking Operator (Basement Terminal Check-In &amp; Tariff)</option>
+              <option value="super_admin">Super Admin (Full Administrative Complex Authority)</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-700 mb-1">
+              Default Login Password *
+            </label>
+            <div className="relative">
+              <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                required
+                value={staffForm.password}
+                onChange={(e) => {
+                  setStaffForm({ ...staffForm, password: e.target.value });
+                  setFormErrors((p) => ({ ...p, password: undefined }));
+                }}
+                className={`w-full pl-9 pr-3 py-2 bg-slate-50 border rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500 font-mono font-bold ${
+                  formErrors.password ? 'border-rose-500' : 'border-slate-200'
+                }`}
+              />
+            </div>
+            {formErrors.password && (
+              <p className="text-[10px] font-semibold text-rose-600 mt-1">{formErrors.password}</p>
+            )}
+          </div>
+
+          <div className="pt-3 border-t border-slate-100 flex items-center justify-end gap-2">
+            <motion.button
+              whileTap={{ scale: 0.97 }}
+              type="button"
+              onClick={() => setShowAddModal(false)}
+              className="px-4 py-2.5 rounded-xl border border-slate-200 text-slate-700 text-xs font-bold hover:bg-slate-50 transition-colors"
+            >
+              Cancel
+            </motion.button>
+            <motion.button
+              whileTap={{ scale: 0.97 }}
+              type="submit"
+              disabled={submitting}
+              className="px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-amber-400 text-xs font-bold uppercase tracking-wider shadow-md shadow-slate-900/10 transition-all flex items-center gap-1.5"
+            >
+              {submitting ? (
+                <>
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                  Creating...
+                </>
+              ) : (
+                <>
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  Register Account
+                </>
+              )}
+            </motion.button>
+          </div>
+        </form>
+      </MotionModal>
 
       {/* Created Credentials Confirmation Dialog */}
-      {createdCredentials && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm animate-fadeIn">
-          <div className="bg-white rounded-3xl max-w-md w-full shadow-2xl border border-emerald-200 overflow-hidden">
+      <MotionModal
+        isOpen={Boolean(createdCredentials)}
+        onClose={() => setCreatedCredentials(null)}
+        maxWidthClass="max-w-md"
+      >
+        {createdCredentials && (
+          <>
             <div className="p-6 bg-gradient-to-br from-slate-900 to-slate-950 text-white border-b border-emerald-500/30">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-2xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center border border-emerald-500/40">
@@ -655,7 +659,8 @@ export default function AdminStaff() {
               </div>
 
               <div className="flex items-center gap-2">
-                <button
+                <motion.button
+                  whileTap={{ scale: 0.97 }}
                   type="button"
                   onClick={() =>
                     handleCopyCredentials(
@@ -666,29 +671,31 @@ export default function AdminStaff() {
                 >
                   <Copy className="w-3.5 h-3.5 text-slate-500" />
                   {copied ? 'Copied to Clipboard!' : 'Copy Credentials'}
-                </button>
+                </motion.button>
 
-                <button
+                <motion.button
+                  whileTap={{ scale: 0.97 }}
                   type="button"
                   onClick={() => logout()}
-                  className="py-2.5 px-3 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-black transition-all flex items-center justify-center gap-1.5 shadow-sm active:scale-95"
+                  className="py-2.5 px-3 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-black transition-all flex items-center justify-center gap-1.5 shadow-sm"
                 >
                   <LogOut className="w-3.5 h-3.5" />
                   Sign Out to Test
-                </button>
+                </motion.button>
               </div>
 
-              <button
+              <motion.button
+                whileTap={{ scale: 0.97 }}
                 type="button"
                 onClick={() => setCreatedCredentials(null)}
                 className="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold uppercase tracking-wider transition-all"
               >
                 Done / Back to Staff List
-              </button>
+              </motion.button>
             </div>
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </MotionModal>
     </div>
   );
 }
