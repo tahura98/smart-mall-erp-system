@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\AuditLogController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\FloorController;
@@ -60,6 +61,7 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/users/{id}', [UserController::class, 'show']);
         Route::post('/users', [UserController::class, 'store']);
         Route::patch('/users/{id}/toggle-status', [UserController::class, 'toggleStatus']);
+        Route::get('/audit-logs', [AuditLogController::class, 'index']);
     });
 
     // ----------------------------------------------------------------------

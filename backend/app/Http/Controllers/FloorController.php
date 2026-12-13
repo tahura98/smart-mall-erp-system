@@ -6,6 +6,7 @@ use App\Http\Requests\StoreFloorRequest;
 use App\Http\Requests\UpdateFloorRequest;
 use App\Models\Floor;
 use App\Models\Lease;
+use App\Services\AuditLogger;
 use Illuminate\Http\JsonResponse;
 
 class FloorController extends Controller
@@ -35,6 +36,12 @@ class FloorController extends Controller
     {
         $floor = Floor::create($request->validated());
 
+        AuditLogger::log(
+            action: 'FLOOR_CREATED',
+            description: "Created floor '{$floor->level_name}' ({$floor->zone_type}, {$floor->block_code}).",
+            request: $request
+        );
+
         return response()->json([
             'success' => true,
             'message' => "Floor '{$floor->level_name}' created successfully.",
@@ -56,6 +63,12 @@ class FloorController extends Controller
     {
         $floor = Floor::findOrFail($id);
         $floor->update($request->validated());
+
+        AuditLogger::log(
+            action: 'FLOOR_UPDATED',
+            description: "Updated floor '{$floor->level_name}'.",
+            request: $request
+        );
 
         return response()->json([
             'success' => true,
@@ -86,7 +99,14 @@ class FloorController extends Controller
             ], 422);
         }
 
+        $floorName = $floor->level_name;
+
         $floor->delete();
+
+        AuditLogger::log(
+            action: 'FLOOR_DELETED',
+            description: "Deleted floor '{$floorName}'."
+        );
 
         return response()->json([
             'success' => true,

@@ -6,6 +6,7 @@ use App\Http\Requests\RecordPaymentRequest;
 use App\Http\Requests\StoreInvoiceRequest;
 use App\Http\Requests\TenantPayInvoiceRequest;
 use App\Models\Invoice;
+use App\Services\AuditLogger;
 use App\Services\BillingService;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
@@ -109,6 +110,12 @@ class InvoiceController extends Controller
     {
         $invoice = $this->billingService->createInvoice($request->validated());
 
+        AuditLogger::log(
+            action: 'INVOICE_CREATED',
+            description: "Generated invoice {$invoice->invoice_no} for {$invoice->billing_month} (Total ৳{$invoice->total_payable_bdt}).",
+            request: $request
+        );
+
         return response()->json([
             'success' => true,
             'message' => "Invoice {$invoice->invoice_no} generated successfully.",
@@ -157,12 +164,14 @@ class InvoiceController extends Controller
 
         $validated = $request->validated();
         $proofPath = $invoice->payment_proof_path;
+        $proofUploaded = false;
 
         if ($request->hasFile('payment_proof')) {
             if ($proofPath) {
                 Storage::disk('public')->delete($proofPath);
             }
             $proofPath = $request->file('payment_proof')->store('payment-proofs', 'public');
+            $proofUploaded = true;
         }
 
         $invoice->update([
@@ -176,6 +185,20 @@ class InvoiceController extends Controller
         ]);
 
         $invoice->load(['unit.floor', 'lease.tenant']);
+
+        AuditLogger::log(
+            action: 'INVOICE_PAID',
+            description: "Invoice {$invoice->invoice_no} marked Paid (৳{$invoice->total_payable_bdt}) via {$invoice->payment_method}.",
+            request: $request
+        );
+
+        if ($proofUploaded) {
+            AuditLogger::log(
+                action: 'PAYMENT_PROOF_UPLOADED',
+                description: "Payment proof uploaded for invoice {$invoice->invoice_no}.",
+                request: $request
+            );
+        }
 
         return response()->json([
             'success' => true,
@@ -210,12 +233,14 @@ class InvoiceController extends Controller
 
         $validated = $request->validated();
         $proofPath = $invoice->payment_proof_path;
+        $proofUploaded = false;
 
         if ($request->hasFile('payment_proof')) {
             if ($proofPath) {
                 Storage::disk('public')->delete($proofPath);
             }
             $proofPath = $request->file('payment_proof')->store('payment-proofs', 'public');
+            $proofUploaded = true;
         }
 
         $provider = $validated['provider_name'];
@@ -235,6 +260,22 @@ class InvoiceController extends Controller
         ]);
 
         $invoice->refresh()->load(['unit.floor', 'lease.tenant']);
+
+        AuditLogger::log(
+            action: 'TENANT_ONLINE_PAYMENT',
+            description: "Tenant paid invoice {$invoice->invoice_no} online (৳{$invoice->total_payable_bdt}) via {$combinedRef}.",
+            actor: $user,
+            request: $request
+        );
+
+        if ($proofUploaded) {
+            AuditLogger::log(
+                action: 'PAYMENT_PROOF_UPLOADED',
+                description: "Tenant uploaded online payment proof for invoice {$invoice->invoice_no}.",
+                actor: $user,
+                request: $request
+            );
+        }
 
         return response()->json([
             'success' => true,
@@ -259,6 +300,11 @@ class InvoiceController extends Controller
 
         $invoice->update(['status' => 'Overdue']);
 
+        AuditLogger::log(
+            action: 'INVOICE_OVERDUE',
+            description: "Invoice {$invoice->invoice_no} marked Overdue."
+        );
+
         return response()->json([
             'success' => true,
             'message' => "Invoice {$invoice->invoice_no} has been marked Overdue.",
@@ -280,11 +326,18 @@ class InvoiceController extends Controller
             ], 422);
         }
 
+        $invoiceNo = $invoice->invoice_no;
+
         if ($invoice->payment_proof_path) {
             Storage::disk('public')->delete($invoice->payment_proof_path);
         }
 
         $invoice->delete();
+
+        AuditLogger::log(
+            action: 'INVOICE_DELETED',
+            description: "Deleted unpaid invoice {$invoiceNo}."
+        );
 
         return response()->json([
             'success' => true,

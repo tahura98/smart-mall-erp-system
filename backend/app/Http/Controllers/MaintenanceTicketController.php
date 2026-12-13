@@ -6,6 +6,7 @@ use App\Http\Requests\StoreMaintenanceTicketRequest;
 use App\Http\Requests\UpdateTicketStatusRequest;
 use App\Models\Lease;
 use App\Models\MaintenanceTicket;
+use App\Services\AuditLogger;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -89,6 +90,13 @@ class MaintenanceTicketController extends Controller
 
         $ticket->load(['unit.floor', 'tenant']);
 
+        AuditLogger::log(
+            action: 'TICKET_CREATED',
+            description: "Logged maintenance ticket {$ticket->ticket_no} ({$ticket->issue_category}, Priority: {$ticket->priority}).",
+            actor: $user,
+            request: $request
+        );
+
         return response()->json([
             'success' => true,
             'message' => "Ticket {$ticket->ticket_no} submitted successfully.",
@@ -123,6 +131,7 @@ class MaintenanceTicketController extends Controller
     public function updateStatus(UpdateTicketStatusRequest $request, int $id): JsonResponse
     {
         $ticket = MaintenanceTicket::findOrFail($id);
+        $oldStatus = $ticket->status;
         $validated = $request->validated();
 
         $updates = [
@@ -137,6 +146,12 @@ class MaintenanceTicketController extends Controller
         $ticket->update($updates);
         $ticket->load(['unit.floor', 'tenant']);
 
+        AuditLogger::log(
+            action: 'TICKET_STATUS_CHANGED',
+            description: "Ticket {$ticket->ticket_no} status changed from '{$oldStatus}' to '{$ticket->status}'.",
+            request: $request
+        );
+
         return response()->json([
             'success' => true,
             'message' => "Ticket {$ticket->ticket_no} updated to status '{$ticket->status}'.",
@@ -150,11 +165,18 @@ class MaintenanceTicketController extends Controller
     public function destroy(int $id): JsonResponse
     {
         $ticket = MaintenanceTicket::findOrFail($id);
+        $ticketNo = $ticket->ticket_no;
+
         $ticket->delete();
+
+        AuditLogger::log(
+            action: 'TICKET_DELETED',
+            description: "Deleted maintenance ticket {$ticketNo}."
+        );
 
         return response()->json([
             'success' => true,
-            'message' => "Ticket {$ticket->ticket_no} deleted successfully.",
+            'message' => "Ticket {$ticketNo} deleted successfully.",
         ]);
     }
 }

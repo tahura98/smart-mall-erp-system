@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Http\Requests\CheckoutParkingRequest;
 use App\Http\Requests\StoreParkingEntryRequest;
 use App\Models\ParkingLog;
+use App\Services\AuditLogger;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -63,6 +64,12 @@ class ParkingLogController extends Controller
             'fee_bdt' => 0.00,
             'operator_user_id' => $request->user()?->id,
         ]);
+
+        AuditLogger::log(
+            action: 'PARKING_ENTRY',
+            description: "Issued parking token #{$log->token_no} for {$log->vehicle_reg_no} ({$log->vehicle_type}, {$log->basement_zone}).",
+            request: $request
+        );
 
         return response()->json([
             'success' => true,
@@ -136,6 +143,12 @@ class ParkingLogController extends Controller
             'status' => 'Exited',
         ]);
 
+        AuditLogger::log(
+            action: 'PARKING_CHECKOUT',
+            description: "Checked out vehicle {$log->vehicle_reg_no} (Token #{$log->token_no}), collected ৳{$fee}.",
+            request: $request
+        );
+
         return response()->json([
             'success' => true,
             'message' => "Vehicle {$log->vehicle_reg_no} checked out. Fee collected: ৳{$fee}",
@@ -164,6 +177,11 @@ class ParkingLogController extends Controller
             'fee_bdt' => $lostTokenPenalty,
             'status' => 'Lost Token',
         ]);
+
+        AuditLogger::log(
+            action: 'PARKING_LOST_TOKEN',
+            description: "Marked token #{$log->token_no} ({$log->vehicle_reg_no}) as Lost Token with penalty ৳{$lostTokenPenalty}."
+        );
 
         return response()->json([
             'success' => true,

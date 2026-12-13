@@ -6,6 +6,7 @@ use App\Http\Requests\StoreUnitRequest;
 use App\Http\Requests\UpdateUnitRequest;
 use App\Models\Lease;
 use App\Models\Unit;
+use App\Services\AuditLogger;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -70,6 +71,12 @@ class UnitController extends Controller
         $unit->calculated_cam_bdt = $unit->calculateCamCharge();
         $unit->estimated_monthly_total_bdt = $unit->calculateMonthlyTotalBdt();
 
+        AuditLogger::log(
+            action: 'UNIT_CREATED',
+            description: "Registered commercial unit '{$unit->unit_no}' ({$unit->unit_type}, {$unit->size_sqft} Sq. Ft.).",
+            request: $request
+        );
+
         return response()->json([
             'success' => true,
             'message' => "Unit '{$unit->unit_no}' registered successfully.",
@@ -108,6 +115,12 @@ class UnitController extends Controller
         $unit->calculated_cam_bdt = $unit->calculateCamCharge();
         $unit->estimated_monthly_total_bdt = $unit->calculateMonthlyTotalBdt();
 
+        AuditLogger::log(
+            action: 'UNIT_UPDATED',
+            description: "Updated commercial unit '{$unit->unit_no}' specification or status.",
+            request: $request
+        );
+
         return response()->json([
             'success' => true,
             'message' => "Unit '{$unit->unit_no}' updated successfully.",
@@ -133,11 +146,18 @@ class UnitController extends Controller
             ], 422);
         }
 
+        $unitNo = $unit->unit_no;
+
         $unit->delete();
+
+        AuditLogger::log(
+            action: 'UNIT_DELETED',
+            description: "Deleted commercial unit '{$unitNo}'."
+        );
 
         return response()->json([
             'success' => true,
-            'message' => "Unit '{$unit->unit_no}' deleted successfully.",
+            'message' => "Unit '{$unitNo}' deleted successfully.",
         ]);
     }
 }

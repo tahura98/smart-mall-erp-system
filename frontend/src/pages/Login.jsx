@@ -132,7 +132,6 @@ export default function Login() {
                       Staff &amp; Tenant Sign-In
                     </h2>
                     <p className="text-[11px] text-slate-500 mt-0.5">
-                      Role-isolated portal access powered by Sanctum
                     </p>
                   </div>
                   <ShieldCheck className="w-5 h-5 text-amber-500" />

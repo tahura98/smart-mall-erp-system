@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\User;
+use App\Services\AuditLogger;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
@@ -68,6 +69,13 @@ class AuthController extends Controller
         // Create Sanctum token
         $token = $user->createToken('toc_erp_auth_token', $abilities)->plainTextToken;
 
+        AuditLogger::log(
+            action: 'LOGIN',
+            description: "User {$user->name} ({$user->email}) logged in as {$user->role}.",
+            actor: $user,
+            request: $request
+        );
+
         $redirectPath = match ($user->role) {
             'super_admin', 'accounts_officer' => '/admin',
             'tenant' => '/tenant',
@@ -117,6 +125,14 @@ class AuthController extends Controller
      */
     public function logout(Request $request): JsonResponse
     {
+        $user = $request->user();
+        AuditLogger::log(
+            action: 'LOGOUT',
+            description: "User {$user?->name} ({$user?->email}) logged out.",
+            actor: $user,
+            request: $request
+        );
+
         $request->user()->currentAccessToken()->delete();
 
         return response()->json([

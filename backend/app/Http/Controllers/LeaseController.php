@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Http\Requests\StoreLeaseRequest;
 use App\Http\Requests\UpdateLeaseRequest;
 use App\Models\Lease;
+use App\Services\AuditLogger;
 use App\Services\LeaseService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -78,6 +79,12 @@ class LeaseController extends Controller
         $result = $this->leaseService->createLease($validated);
         $lease = $result['lease'];
 
+        AuditLogger::log(
+            action: 'LEASE_CREATED',
+            description: "Executed commercial lease {$lease->agreement_no} for {$lease->company_or_shop_name} (Unit ID {$lease->unit_id}).",
+            request: $request
+        );
+
         return response()->json([
             'success' => true,
             'message' => "Lease agreement {$lease->agreement_no} executed successfully. Tenant portal credentials generated.",
@@ -133,6 +140,12 @@ class LeaseController extends Controller
 
         $updatedLease = $this->leaseService->updateLease($lease, $validated);
 
+        AuditLogger::log(
+            action: 'LEASE_UPDATED',
+            description: "Updated lease agreement {$updatedLease->agreement_no} ({$updatedLease->company_or_shop_name}).",
+            request: $request
+        );
+
         return response()->json([
             'success' => true,
             'message' => "Lease agreement {$updatedLease->agreement_no} updated successfully.",
@@ -147,6 +160,11 @@ class LeaseController extends Controller
     {
         $lease = Lease::findOrFail($id);
         $terminated = $this->leaseService->terminateLease($lease);
+
+        AuditLogger::log(
+            action: 'LEASE_TERMINATED',
+            description: "Terminated lease agreement {$terminated->agreement_no} ({$terminated->company_or_shop_name})."
+        );
 
         return response()->json([
             'success' => true,

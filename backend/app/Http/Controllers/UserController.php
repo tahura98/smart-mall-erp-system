@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Http\Requests\StoreUserRequest;
 use App\Models\User;
+use App\Services\AuditLogger;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
@@ -54,6 +55,12 @@ class UserController extends Controller
             'password' => Hash::make($validated['password']),
             'is_active' => $validated['is_active'] ?? true,
         ]);
+
+        AuditLogger::log(
+            action: 'USER_CREATED',
+            description: "Created staff/user account {$user->name} ({$user->email}) with role {$user->role}.",
+            request: $request
+        );
 
         return response()->json([
             'success' => true,
@@ -106,6 +113,11 @@ class UserController extends Controller
         $user->save();
 
         $statusStr = $user->is_active ? 'activated' : 'deactivated';
+
+        AuditLogger::log(
+            action: 'USER_STATUS_TOGGLED',
+            description: "Account for {$user->name} ({$user->email}) was {$statusStr}."
+        );
 
         return response()->json([
             'success' => true,

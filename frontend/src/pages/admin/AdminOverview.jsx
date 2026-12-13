@@ -77,12 +77,9 @@ export default function AdminOverview({ onNavigate, onSelectInvoice }) {
         <div>
           <h2 className="text-2xl font-black text-slate-900 tracking-tight flex items-center gap-2">
             Executive Command Center
-            <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300">
-              Live ERP
-            </span>
+            
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            Real-time complex occupancy, utility sub-metering, and financial billing performance in BDT (৳).
           </p>
         </div>
 

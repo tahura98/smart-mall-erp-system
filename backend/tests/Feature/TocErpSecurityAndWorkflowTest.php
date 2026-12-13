@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\AuditLog;
 use App\Models\Floor;
 use App\Models\Invoice;
 use App\Models\Lease;
@@ -46,6 +47,7 @@ class TocErpSecurityAndWorkflowTest extends TestCase
         $this->assertSame(0, Invoice::count());
         $this->assertSame(0, ParkingLog::count());
         $this->assertSame(0, MaintenanceTicket::count());
+        $this->assertSame(0, AuditLog::count());
     }
 
     public function test_login_succeeds_for_all_four_roles_and_normalizes_email(): void
@@ -599,5 +601,132 @@ class TocErpSecurityAndWorkflowTest extends TestCase
             ->assertJsonPath('summary.paid_online_count', 1)
             ->assertJsonPath('summary.paid_cheque_cash_count', 1)
             ->assertJsonPath('summary.total_pending_bdt', 0);
+    }
+
+    public function test_audit_log_creation_on_invoice_payment_and_rbac_restriction(): void
+    {
+        Storage::fake('public');
+
+        $saToken = $this->superAdmin->createToken('sa')->plainTextToken;
+
+        // Unauthenticated requests to /api/audit-logs must be rejected with 401
+        $this->getJson('/api/audit-logs')->assertStatus(401);
+
+        $accounts = User::create([
+            'name' => 'Audit Accounts Officer',
+            'email' => 'audit.accounts@totalofficecenter.com',
+            'role' => 'accounts_officer',
+            'password' => Hash::make('Staff@1234'),
+            'is_active' => true,
+        ]);
+
+        $tenant = User::create([
+            'name' => 'Audit Tenant',
+            'email' => 'audit.tenant@totalofficecenter.com',
+            'role' => 'tenant',
+            'password' => Hash::make('Tenant@1234'),
+            'is_active' => true,
+        ]);
+
+        $parkingOp = User::create([
+            'name' => 'Audit Parking Op',
+            'email' => 'audit.parking@totalofficecenter.com',
+            'role' => 'parking_operator',
+            'password' => Hash::make('Park@1234'),
+            'is_active' => true,
+        ]);
+
+        $accToken = $accounts->createToken('acc')->plainTextToken;
+        $tenantToken = $tenant->createToken('ten')->plainTextToken;
+        $parkToken = $parkingOp->createToken('prk')->plainTextToken;
+
+        $floor = Floor::create([
+            'level_name' => 'Level 5',
+            'zone_type' => 'Corporate Office',
+            'block_code' => 'Main',
+        ]);
+
+        $unit = Unit::create([
+            'unit_no' => 'Suite-501',
+            'floor_id' => $floor->id,
+            'unit_type' => 'Office Suite',
+            'size_sqft' => 900,
+            'base_rent_bdt' => 90000,
+            'cam_rate_per_sqft' => 15,
+            'status' => 'Occupied',
+        ]);
+
+        $lease = Lease::create([
+            'agreement_no' => 'TOC-LSE-2026-AUD1',
+            'unit_id' => $unit->id,
+            'tenant_user_id' => $tenant->id,
+            'company_or_shop_name' => 'Audit Enterprise Ltd.',
+            'proprietor_name' => 'Tariq Hasan',
+            'phone_bd' => '01799887766',
+            'trade_license_no' => 'TRAD/DNCC/7788',
+            'tin_no' => '987654321098',
+            'security_deposit_bdt' => 180000,
+            'advance_rent_bdt' => 90000,
+            'start_date' => '2026-01-01',
+            'end_date' => '2026-12-31',
+            'status' => 'Active',
+        ]);
+
+        // 1) Invoice creation creates INVOICE_CREATED audit log
+        $invRes = $this->asBearer($accToken)->postJson('/api/invoices', [
+            'unit_id' => $unit->id,
+            'lease_id' => $lease->id,
+            'billing_month' => 'March 2026',
+            'prev_meter_unit' => 100,
+            'curr_meter_unit' => 200,
+            'unit_rate' => 12.50,
+            'vat_percentage' => 5.00,
+        ])->assertStatus(201);
+
+        $invoiceId = $invRes->json('invoice.id');
+
+        $this->assertDatabaseHas('audit_logs', [
+            'action' => 'INVOICE_CREATED',
+            'module' => 'Billing',
+            'record_id' => (string) $invoiceId,
+            'user_id' => $accounts->id,
+            'user_role' => 'accounts_officer',
+        ]);
+
+        // 2) Accounts Officer pays invoice with cheque proof -> creates INVOICE_PAID & PAYMENT_PROOF_UPLOADED logs
+        $chequeProof = UploadedFile::fake()->create('cheque.jpg', 80, 'image/jpeg');
+        $this->asBearer($accToken)->post("/api/invoices/{$invoiceId}/pay", [
+            'payment_method' => 'cheque',
+            'transaction_reference' => 'CHQ-554433',
+            'payment_proof' => $chequeProof,
+        ], ['Accept' => 'application/json'])->assertStatus(200);
+
+        $paidLog = AuditLog::where('action', 'INVOICE_PAID')
+            ->where('record_id', (string) $invoiceId)
+            ->first();
+
+        $this->assertNotNull($paidLog);
+        $this->assertSame('Billing', $paidLog->module);
+        $this->assertSame('accounts_officer', $paidLog->user_role);
+        $this->assertSame('Unpaid', $paidLog->old_values['status'] ?? null);
+        $this->assertSame('Paid', $paidLog->new_values['status'] ?? null);
+
+        $this->assertDatabaseHas('audit_logs', [
+            'action' => 'PAYMENT_PROOF_UPLOADED',
+            'module' => 'Billing',
+            'record_id' => (string) $invoiceId,
+        ]);
+
+        // 3) RBAC enforcement on GET /api/audit-logs (only super_admin allowed)
+        $this->asBearer($accToken)->getJson('/api/audit-logs')->assertStatus(403);
+        $this->asBearer($tenantToken)->getJson('/api/audit-logs')->assertStatus(403);
+        $this->asBearer($parkToken)->getJson('/api/audit-logs')->assertStatus(403);
+
+        // 4) Super Admin queries & filters GET /api/audit-logs cleanly
+        $auditRes = $this->asBearer($saToken)->getJson('/api/audit-logs?module=Billing&action=INVOICE_PAID');
+        $auditRes->assertStatus(200)
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('audit_logs.data.0.action', 'INVOICE_PAID')
+            ->assertJsonPath('audit_logs.data.0.module', 'Billing');
     }
 }
