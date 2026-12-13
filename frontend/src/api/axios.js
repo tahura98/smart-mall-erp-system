@@ -24,7 +24,14 @@ api.interceptors.request.use(
 );
 
 api.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    const method = String(response?.config?.method || 'get').toLowerCase();
+    const url = String(response?.config?.url || '');
+    if (['post', 'put', 'patch', 'delete'].includes(method) && !url.includes('/notifications')) {
+      window.dispatchEvent(new CustomEvent('toc:notifications-refresh'));
+    }
+    return response;
+  },
   (error) => {
     if (error.response && error.response.status === 401) {
       localStorage.removeItem('toc_erp_token');

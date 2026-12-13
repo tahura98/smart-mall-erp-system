@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Floor;
 use App\Models\Invoice;
 use App\Models\Lease;
+use App\Models\MaintenanceTicket;
 use App\Models\ParkingLog;
 use App\Models\Unit;
 use Carbon\Carbon;
@@ -58,6 +59,7 @@ class ReportService
             ],
             'financial_summary' => $this->buildFinancialReport($month, $monthLabel, $rangeStart, $rangeEnd, $fromDate, $toDate),
             'occupancy_registry' => $this->buildOccupancyReport(),
+            'maintenance_summary' => $this->buildMaintenanceReport($rangeStart, $rangeEnd),
             'parking_summary' => $this->buildParkingReport($rangeStart, $rangeEnd),
         ];
     }
@@ -182,7 +184,35 @@ class ReportService
                 'monthly_contracted_cam_bdt' => round($monthlyContractedCam, 2),
             ],
             'floor_breakdown' => $floorBreakdown,
+            'units_list' => $units,
             'active_leases' => $activeLeases,
+            'expiring_leases' => $activeLeases->sortBy('end_date')->values(),
+        ];
+    }
+
+    protected function buildMaintenanceReport(?Carbon $rangeStart, ?Carbon $rangeEnd): array
+    {
+        $query = MaintenanceTicket::with(['unit.floor', 'tenant'])->latest();
+
+        if ($rangeStart && $rangeEnd) {
+            $query->whereBetween('created_at', [$rangeStart, $rangeEnd]);
+        } elseif ($rangeStart) {
+            $query->where('created_at', '>=', $rangeStart);
+        } elseif ($rangeEnd) {
+            $query->where('created_at', '<=', $rangeEnd);
+        }
+
+        $tickets = $query->get();
+
+        return [
+            'totals' => [
+                'total_tickets' => $tickets->count(),
+                'open_count' => $tickets->where('status', 'Open')->count(),
+                'in_progress_count' => $tickets->where('status', 'In Progress')->count(),
+                'resolved_count' => $tickets->whereIn('status', ['Resolved', 'Closed'])->count(),
+                'urgent_count' => $tickets->where('priority', 'Urgent')->count(),
+            ],
+            'tickets' => $tickets,
         ];
     }
 

@@ -67,6 +67,14 @@ class User extends Authenticatable
     }
 
     /**
+     * In-app ERP notifications for this user.
+     */
+    public function erpNotifications(): HasMany
+    {
+        return $this->hasMany(Notification::class, 'user_id');
+    }
+
+    /**
      * RBAC helper checks
      */
     public function isSuperAdmin(): bool

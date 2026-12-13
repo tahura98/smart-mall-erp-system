@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import api from '../../api/axios';
+import { useAuth } from '../../context/AuthContext';
 import {
   formatBDT,
   formatPaymentMethod,
@@ -22,6 +23,9 @@ import {
   Calculator,
   Eye,
   RefreshCw,
+  Calendar,
+  ShieldCheck,
+  TrendingUp,
 } from 'lucide-react';
 import EmptyState from '../../components/common/EmptyState';
 import ToastBanner from '../../components/common/ToastBanner';
@@ -38,6 +42,8 @@ import {
 import { EASE_SMOOTH, TABLE_FADE } from '../../utils/motionConfig';
 
 export default function AdminBilling({ onSelectInvoice }) {
+  const { user } = useAuth();
+  const isAccountsOfficer = user?.role === 'accounts_officer';
   const [invoices, setInvoices] = useState([]);
   const [units, setUnits] = useState([]);
   const [summary, setSummary] = useState({});
@@ -217,10 +223,69 @@ export default function AdminBilling({ onSelectInvoice }) {
   const totalBilledNum = Number(summary.total_billed_bdt || 0);
   const totalCollectedNum = Number(summary.total_collected_bdt || 0);
   const collectionPct = totalBilledNum > 0 ? Math.min(100, Math.round((totalCollectedNum / totalBilledNum) * 100)) : 0;
+  const todayFormatted = new Date().toLocaleDateString('en-GB', {
+    weekday: 'long',
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  });
 
   return (
     <div className="space-y-6">
       <ToastBanner feedback={feedback} onDismiss={() => setFeedback(null)} />
+
+      {/* Executive Accounts Welcome Banner (Shown prominently on Accounts Officer Workspace) */}
+      {isAccountsOfficer && (
+        <motion.div
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.38, ease: EASE_SMOOTH }}
+          className="bg-slate-900 text-white rounded-2xl p-6 border border-slate-800 shadow-xl relative overflow-hidden"
+        >
+          <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-[10px] font-extrabold uppercase tracking-widest">
+                  <ShieldCheck className="w-3 h-3" />
+                  Accounts Officer Desk
+                </span>
+                <span className="inline-flex items-center gap-1 text-[11px] text-slate-400">
+                  <Calendar className="w-3.5 h-3.5 text-slate-500" />
+                  {todayFormatted}
+                </span>
+              </div>
+              <h2 className="text-2xl font-black tracking-tight text-white">
+                Welcome, {user?.name || 'Accounts Officer'}
+              </h2>
+              <p className="text-xs text-slate-400">
+                {unpaidCount + overdueCount} Pending / Overdue statements awaiting verification &bull; {collectionPct}% collection efficiency achieved.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+              <motion.button
+                whileTap={{ scale: 0.97 }}
+                type="button"
+                onClick={handleOpenGenerate}
+                disabled={units.length === 0}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 text-xs font-extrabold uppercase tracking-wider shadow-lg shadow-amber-500/15"
+              >
+                <Plus className="w-4 h-4" />
+                Generate Monthly Bills
+              </motion.button>
+              <motion.button
+                whileTap={{ scale: 0.97 }}
+                type="button"
+                onClick={() => setFilterStatus('Unpaid')}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-emerald-400 text-xs font-bold"
+              >
+                <TrendingUp className="w-3.5 h-3.5" />
+                Verify Payments ({unpaidCount})
+              </motion.button>
+            </div>
+          </div>
+        </motion.div>
+      )}
 
       {/* Header and Generate Button */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-slate-200">

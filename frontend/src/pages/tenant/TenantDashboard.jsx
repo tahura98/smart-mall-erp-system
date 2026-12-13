@@ -21,9 +21,12 @@ import {
   FileCheck,
   CreditCard,
   Eye,
+  Calendar,
+  TrendingUp,
 } from 'lucide-react';
 import EmptyState from '../../components/common/EmptyState';
 import ToastBanner from '../../components/common/ToastBanner';
+import RecentAlertsWidget from '../../components/common/RecentAlertsWidget';
 import InvoicePrintModal from '../../components/common/InvoicePrintModal';
 import LeaseAgreementModal from '../../components/agreements/LeaseAgreementModal';
 import TenantOnlinePayModal from '../../components/billing/TenantOnlinePayModal';
@@ -46,6 +49,7 @@ export default function TenantDashboard() {
   const [leases, setLeases] = useState([]);
   const [invoices, setInvoices] = useState([]);
   const [tickets, setTickets] = useState([]);
+  const [notifications, setNotifications] = useState([]);
   const [invoiceFilter, setInvoiceFilter] = useState('');
   const [loading, setLoading] = useState(true);
   const [feedback, setFeedback] = useState(null);
@@ -68,16 +72,26 @@ export default function TenantDashboard() {
   const fetchData = async () => {
     setLoading(true);
     try {
-      const [dashRes, leasesRes, invRes, tktRes] = await Promise.all([
+      const [dashRes, leasesRes, invRes, tktRes, notifRes] = await Promise.allSettled([
         api.get('/dashboard/stats'),
         api.get('/leases'),
         api.get('/invoices'),
         api.get('/maintenance/tickets'),
+        api.get('/notifications'),
       ]);
-      setDashboardData(dashRes.data?.data || null);
-      setLeases(leasesRes.data?.leases?.data || leasesRes.data?.leases || []);
-      setInvoices(invRes.data?.invoices?.data || invRes.data?.invoices || []);
-      setTickets(tktRes.data?.tickets?.data || tktRes.data?.tickets || []);
+      if (dashRes.status === 'fulfilled') setDashboardData(dashRes.value.data?.data || null);
+      if (leasesRes.status === 'fulfilled') {
+        setLeases(leasesRes.value.data?.leases?.data || leasesRes.value.data?.leases || []);
+      }
+      if (invRes.status === 'fulfilled') {
+        setInvoices(invRes.value.data?.invoices?.data || invRes.value.data?.invoices || []);
+      }
+      if (tktRes.status === 'fulfilled') {
+        setTickets(tktRes.value.data?.tickets?.data || tktRes.value.data?.tickets || []);
+      }
+      if (notifRes.status === 'fulfilled') {
+        setNotifications(notifRes.value.data?.notifications || []);
+      }
     } catch (err) {
       console.error(err);
       notify('error', 'Could not load tenant account records.');
@@ -152,36 +166,54 @@ export default function TenantDashboard() {
     { id: 'tickets', label: `Maintenance Desk (${tickets.length})`, icon: Wrench },
   ];
 
+  const todayFormatted = new Date().toLocaleDateString('en-GB', {
+    weekday: 'long',
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  });
+  const totalBilledTenant = invoices.reduce((sum, i) => sum + (Number(i.total_payable_bdt) || 0), 0);
+  const totalPaidTenant = invoices
+    .filter((i) => i.status === 'Paid')
+    .reduce((sum, i) => sum + (Number(i.total_payable_bdt) || 0), 0);
+  const settlementPct = totalBilledTenant > 0 ? Math.min(100, Math.round((totalPaidTenant / totalBilledTenant) * 100)) : 100;
+
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col font-sans">
       <div className="print:hidden">
-        <Header currentSection="tenant" />
+        <Header currentSection="tenant" onNavigate={setActiveTab} />
       </div>
 
       <ToastBanner feedback={feedback} onDismiss={() => setFeedback(null)} />
 
       <div className="max-w-[1400px] mx-auto w-full px-4 sm:px-6 lg:px-8 py-6 flex-1 flex flex-col gap-6 print:hidden">
-        {/* Tenant Welcome & Summary Banner */}
+        {/* Tenant Welcome & Live Operations Banner */}
         <motion.div
           initial={{ opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.38, ease: EASE_SMOOTH }}
           className="bg-slate-900 text-white rounded-2xl p-6 sm:p-8 border border-slate-800 shadow-xl relative overflow-hidden"
         >
-          <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-6">
+          <div className="absolute -right-20 -top-20 w-64 h-64 rounded-full bg-amber-500/10 blur-3xl pointer-events-none" />
+          <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
             <div>
-              <span className="text-xs font-bold text-amber-400 uppercase tracking-widest block mb-1">
-                Commercial Tenant Portal
-              </span>
-              <h2 className="text-2xl font-black tracking-tight text-white">
+              <div className="flex flex-wrap items-center gap-2 mb-2">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-sky-500/15 border border-sky-400/30 text-sky-300 text-[10px] font-extrabold uppercase tracking-widest">
+                  Commercial Tenant Portal
+                </span>
+                <span className="inline-flex items-center gap-1 text-[11px] text-slate-400 font-medium">
+                  <Calendar className="w-3.5 h-3.5 text-slate-500" />
+                  {todayFormatted}
+                </span>
+              </div>
+              <h2 className="text-2xl sm:text-3xl font-black tracking-tight text-white">
                 {primaryLease?.company_or_shop_name || user?.name || 'Valued Commercial Tenant'}
               </h2>
-              <p className="text-xs text-slate-400 mt-1 max-w-lg leading-relaxed">
-                Total Office Center &bull; Unit {primaryLease?.unit?.unit_no || 'Assigned Commercial Space'} &bull; Agreement #{primaryLease?.agreement_no || 'TOC-CONFIRMED'}
+              <p className="text-xs text-slate-400 mt-1 max-w-xl leading-relaxed">
+                Signed in as <strong className="text-slate-200">{user?.name}</strong> &bull; Unit {primaryLease?.unit?.unit_no || 'Assigned Commercial Space'} &bull; Agreement #{primaryLease?.agreement_no || 'TOC-CONFIRMED'}
               </p>
 
               <div className="mt-4 flex flex-wrap items-center gap-2.5">
-                
                 {unpaidInvoicesCount > 0 && (
                   <motion.button
                     whileTap={{ scale: 0.97 }}
@@ -193,19 +225,38 @@ export default function TenantDashboard() {
                     Pay {unpaidInvoicesCount} Due Bill{unpaidInvoicesCount > 1 ? 's' : ''} Online
                   </motion.button>
                 )}
+                <motion.button
+                  whileTap={{ scale: 0.97 }}
+                  type="button"
+                  onClick={handleOpenTicketModal}
+                  className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-sky-300 font-bold text-xs uppercase tracking-wider transition-all"
+                >
+                  <Wrench className="w-3.5 h-3.5" />
+                  Raise Ticket
+                </motion.button>
+                {primaryLease && (
+                  <motion.button
+                    whileTap={{ scale: 0.97 }}
+                    type="button"
+                    onClick={() => setActiveAgreementLease(primaryLease)}
+                    className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-xs uppercase tracking-wider transition-all shadow-md"
+                  >
+                    <Printer className="w-4 h-4" />
+                    View / Print Agreement
+                  </motion.button>
+                )}
               </div>
             </div>
 
-            <div className="bg-slate-800/90 border border-slate-700/80 rounded-xl p-4 min-w-[220px] text-right">
-              <span className="text-[11px] text-slate-400 uppercase font-bold block">
-                Outstanding Balance Due
-              </span>
-              <div className={`text-2xl font-black mt-1 ${totalDue > 0 ? 'text-amber-400' : 'text-emerald-400'}`}>
-                <AnimatedNumber value={totalDue} formatter={(v) => formatBDT(v)} />
+            <div>
+              
+            
+              <div className="mt-2 w-full h-1.5 bg-slate-700 rounded-full overflow-hidden">
+                <div
+                 
+                />
               </div>
-              <span className="text-[10px] text-slate-400 block mt-0.5">
-                {totalDue > 0 ? `${dashboardData?.due_invoices_count || unpaidInvoicesCount} Statement(s) Pending` : 'All Bills Fully Settled'}
-              </span>
+              
             </div>
           </div>
         </motion.div>
@@ -354,32 +405,45 @@ export default function TenantDashboard() {
                           </div>
                         </div>
 
-                        <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-4">
-                          <h3 className="text-base font-extrabold text-slate-900 tracking-tight flex items-center gap-2">
-                            <ShieldCheck className="w-5 h-5 text-amber-500" />
-                            Billing &amp; Remittance Guidelines
-                          </h3>
-                          <p className="text-xs text-slate-600 leading-relaxed">
-                            Total Office Center issues monthly utility &amp; rent statements on the 1st of every month. You can settle unpaid invoices online via bKash, Nagad, or Bank BEFTN/NPSB for instant verification.
-                          </p>
+                        <div className="space-y-6">
+                          <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-4">
+                            <h3 className="text-base font-extrabold text-slate-900 tracking-tight flex items-center gap-2">
+                              <TrendingUp className="w-5 h-5 text-emerald-600" />
+                              Billing Settlement &amp; Channels
+                            </h3>
+                            <p className="text-xs text-slate-600 leading-relaxed">
+                              Settlement Rate: <strong className="text-emerald-700">{settlementPct}%</strong> ({paidInvoicesCount} of {invoices.length} statements paid).
+                            </p>
 
-                          <div className="p-4 rounded-xl bg-amber-50/70 border border-amber-200 space-y-2 text-xs text-amber-950">
-                            <span className="font-bold block">Accepted Payment Channels:</span>
-                            <ul className="space-y-1 list-disc list-inside">
-                              <li><strong>Online MFS:</strong> bKash / Nagad Merchant # 01700-000000</li>
-                              <li><strong>Bank Transfer (BEFTN / NPSB):</strong> Prime Bank Ltd, Gulshan Branch</li>
-                              <li><strong>Accounts Counter:</strong> Cash or Cheque at Level 2 Accounts Office</li>
-                            </ul>
+                            <div className="p-4 rounded-xl bg-amber-50/70 border border-amber-200 space-y-2 text-xs text-amber-950">
+                              <span className="font-bold block">Accepted Payment Channels:</span>
+                              <ul className="space-y-1 list-disc list-inside">
+                                <li><strong>Online MFS:</strong> bKash / Nagad Merchant # 01700-000000</li>
+                                <li><strong>Bank Transfer (BEFTN / NPSB):</strong> Prime Bank Ltd, Gulshan Branch</li>
+                                <li><strong>Accounts Counter:</strong> Cash or Cheque at Level 2 Accounts Office</li>
+                              </ul>
+                            </div>
+
+                            <motion.button
+                              whileTap={{ scale: 0.97 }}
+                              onClick={handleOpenTicketModal}
+                              className="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-amber-400 font-bold text-xs uppercase tracking-wider transition-all flex items-center justify-center gap-2"
+                            >
+                              <Wrench className="w-4 h-4" />
+                              Report Maintenance Issue
+                            </motion.button>
                           </div>
 
-                          <motion.button
-                            whileTap={{ scale: 0.97 }}
-                            onClick={handleOpenTicketModal}
-                            className="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-amber-400 font-bold text-xs uppercase tracking-wider transition-all flex items-center justify-center gap-2"
-                          >
-                            <Wrench className="w-4 h-4" />
-                            Report Maintenance Issue
-                          </motion.button>
+                          <RecentAlertsWidget
+                            title="My Recent Alerts"
+                            notifications={notifications}
+                            onSelectNotification={(n) => {
+                              const raw = String(n.action_url || '').toLowerCase();
+                              if (raw.includes('invoice') || raw.includes('billing')) setActiveTab('invoices');
+                              else if (raw.includes('ticket') || raw.includes('maint')) setActiveTab('tickets');
+                              else setActiveTab('unit');
+                            }}
+                          />
                         </div>
                       </div>
 

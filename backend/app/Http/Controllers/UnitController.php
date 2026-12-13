@@ -7,6 +7,7 @@ use App\Http\Requests\UpdateUnitRequest;
 use App\Models\Lease;
 use App\Models\Unit;
 use App\Services\AuditLogger;
+use App\Services\NotificationService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -110,6 +111,7 @@ class UnitController extends Controller
     public function update(UpdateUnitRequest $request, int $id): JsonResponse
     {
         $unit = Unit::findOrFail($id);
+        $oldStatus = $unit->status;
         $unit->update($request->validated());
         $unit->load('floor');
         $unit->calculated_cam_bdt = $unit->calculateCamCharge();
@@ -120,6 +122,16 @@ class UnitController extends Controller
             description: "Updated commercial unit '{$unit->unit_no}' specification or status.",
             request: $request
         );
+
+        if ($oldStatus !== $unit->status) {
+            NotificationService::notifyRoles(
+                roles: ['super_admin', 'accounts_officer'],
+                module: 'Units',
+                title: "Unit {$unit->unit_no} Marked {$unit->status}",
+                message: "Occupancy status of Unit {$unit->unit_no} changed from {$oldStatus} to {$unit->status}.",
+                actionUrl: '/directory'
+            );
+        }
 
         return response()->json([
             'success' => true,

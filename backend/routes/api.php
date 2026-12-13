@@ -7,6 +7,7 @@ use App\Http\Controllers\FloorController;
 use App\Http\Controllers\InvoiceController;
 use App\Http\Controllers\LeaseController;
 use App\Http\Controllers\MaintenanceTicketController;
+use App\Http\Controllers\NotificationController;
 use App\Http\Controllers\ParkingLogController;
 use App\Http\Controllers\ReportController;
 use App\Http\Controllers\UnitController;
@@ -52,6 +53,11 @@ Route::middleware('auth:sanctum')->group(function () {
 
     // Unified ERP Dashboard (adapts strictly by authenticated user role)
     Route::get('/dashboard/stats', [DashboardController::class, 'stats']);
+
+    // Role-based In-App Notifications (all authenticated roles)
+    Route::get('/notifications', [NotificationController::class, 'index']);
+    Route::patch('/notifications/read-all', [NotificationController::class, 'markAllAsRead']);
+    Route::patch('/notifications/{id}/read', [NotificationController::class, 'markAsRead']);
 
     // ----------------------------------------------------------------------
     // 0. User & Staff Management (Strictly super_admin)
@@ -152,6 +158,7 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/parking/calculate/{id}', [ParkingLogController::class, 'calculateFee']);
         Route::post('/parking/checkout/{id}', [ParkingLogController::class, 'checkout']);
         Route::post('/parking/lost-token/{id}', [ParkingLogController::class, 'reportLostToken']);
+        Route::post('/parking/shift-report', [ParkingLogController::class, 'submitShiftReport']);
     });
 
     // ----------------------------------------------------------------------

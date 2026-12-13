@@ -66,3 +66,22 @@ export const formatPaidByRole = (role) => {
       return role;
   }
 };
+
+export const formatRelativeTime = (dateString) => {
+  if (!dateString) return 'Just now';
+  try {
+    const d = new Date(dateString);
+    if (isNaN(d.getTime())) return 'Recently';
+    const diffSec = Math.max(0, Math.floor((Date.now() - d.getTime()) / 1000));
+    if (diffSec < 60) return 'Just now';
+    const diffMin = Math.floor(diffSec / 60);
+    if (diffMin < 60) return `${diffMin}m ago`;
+    const diffHr = Math.floor(diffMin / 60);
+    if (diffHr < 24) return `${diffHr}h ago`;
+    const diffDay = Math.floor(diffHr / 24);
+    if (diffDay < 7) return `${diffDay}d ago`;
+    return formatDate(dateString);
+  } catch {
+    return 'Recently';
+  }
+};

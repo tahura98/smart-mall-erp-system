@@ -81,7 +81,7 @@ export default function AdminAuditLogs() {
             </span>
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            Clean chronological log of logins, billing settlements, leases, units, maintenance, and staff events.
+            Clean log of logins, billing settlements, leases, units, maintenance, and staff events.
           </p>
         </div>
 

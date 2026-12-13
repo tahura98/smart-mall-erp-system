@@ -1,7 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import Header from '../../components/common/Header';
 import api from '../../api/axios';
+import { useAuth } from '../../context/AuthContext';
 import { formatBDT, formatDateTime } from '../../utils/formatters';
 import { extractApiErrors } from '../../utils/validators';
 import {
@@ -14,10 +15,14 @@ import {
   Clock,
   CheckCircle2,
   Layers,
+  Calendar,
+  FileSpreadsheet,
+  Plus,
 } from 'lucide-react';
 import EmptyState from '../../components/common/EmptyState';
 import ConfirmDialog from '../../components/common/ConfirmDialog';
 import ToastBanner from '../../components/common/ToastBanner';
+import RecentAlertsWidget from '../../components/common/RecentAlertsWidget';
 import {
   StaggerGrid,
   HoverCard,
@@ -25,11 +30,15 @@ import {
   MotionModal,
   PageTransition,
 } from '../../components/common/MotionPrimitives';
-import { GENTLE_SPRING, TABLE_FADE } from '../../utils/motionConfig';
+import { EASE_SMOOTH, GENTLE_SPRING, TABLE_FADE } from '../../utils/motionConfig';
 
 export default function ParkingDashboard() {
+  const { user } = useAuth();
+  const plateInputRef = useRef(null);
   const [live, setLive] = useState(null);
   const [logs, setLogs] = useState([]);
+  const [notifications, setNotifications] = useState([]);
+  const [submittingShift, setSubmittingShift] = useState(false);
   const [loading, setLoading] = useState(true);
   const [feedback, setFeedback] = useState(null);
   const [entryError, setEntryError] = useState('');
@@ -55,17 +64,36 @@ export default function ParkingDashboard() {
   const fetchData = async () => {
     setLoading(true);
     try {
-      const [liveRes, logsRes] = await Promise.all([
+      const [liveRes, logsRes, notifRes] = await Promise.allSettled([
         api.get('/parking/live'),
         api.get('/parking/logs'),
+        api.get('/notifications'),
       ]);
-      setLive(liveRes.data || null);
-      setLogs(logsRes.data?.parking_logs?.data || logsRes.data?.parking_logs || []);
+      if (liveRes.status === 'fulfilled') setLive(liveRes.value.data || null);
+      if (logsRes.status === 'fulfilled') {
+        setLogs(logsRes.value.data?.parking_logs?.data || logsRes.value.data?.parking_logs || []);
+      }
+      if (notifRes.status === 'fulfilled') {
+        setNotifications(notifRes.value.data?.notifications || []);
+      }
     } catch (err) {
       console.error(err);
       notify('error', 'Could not load live parking terminal data.');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleSubmitShiftReport = async () => {
+    setSubmittingShift(true);
+    try {
+      const res = await api.post('/parking/shift-report');
+      notify('success', res.data?.message || 'Shift handover report sent to Super Admin.');
+      fetchData();
+    } catch (err) {
+      notify('error', err.response?.data?.message || 'Failed to log shift report.');
+    } finally {
+      setSubmittingShift(false);
     }
   };
 
@@ -167,9 +195,19 @@ export default function ParkingDashboard() {
     { id: '', label: 'All Gate History', icon: Layers },
   ];
 
+  const capacityTotal = Number(live?.capacity || 20);
+  const currentlyParkedCount = Number(live?.currently_parked || 0);
+  const capacityPct = Math.min(100, Math.round((currentlyParkedCount / capacityTotal) * 100));
+  const todayFormatted = new Date().toLocaleDateString('en-GB', {
+    weekday: 'long',
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  });
+
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col font-sans">
-      <Header currentSection="parking" />
+      <Header currentSection="parking" onNavigate={() => setFilterStatus('Parked')} />
       <ToastBanner feedback={feedback} onDismiss={() => setFeedback(null)} />
 
       <div className="max-w-[1400px] mx-auto w-full px-4 sm:px-6 lg:px-8 py-6 flex-1 flex flex-col lg:flex-row gap-6">
@@ -216,16 +254,85 @@ export default function ParkingDashboard() {
 
         {/* Main Terminal Body */}
         <PageTransition className="flex-1 min-w-0 space-y-6">
+          {/* Welcome & Live Gate Operations Banner */}
+          <motion.div
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.38, ease: EASE_SMOOTH }}
+            className="bg-slate-900 text-white rounded-2xl p-6 border border-slate-800 shadow-xl relative overflow-hidden"
+          >
+            <div className="relative z-10 flex flex-col xl:flex-row xl:items-center justify-between gap-4">
+              <div className="space-y-1.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-indigo-500/20 border border-indigo-400/30 text-indigo-300 text-[10px] font-extrabold uppercase tracking-widest">
+                    Basement Parking Operator
+                  </span>
+                  <span className="inline-flex items-center gap-1 text-[11px] text-slate-400">
+                    <Calendar className="w-3.5 h-3.5 text-slate-500" />
+                    {todayFormatted}
+                  </span>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                      capacityPct >= 90
+                        ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
+                        : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                    }`}
+                  >
+                    {capacityPct}% Bay Capacity Used
+                  </span>
+                </div>
+                <h2 className="text-2xl font-black tracking-tight text-white">
+                  Welcome, {user?.name || 'Gate Operator'}
+                </h2>
+                <p className="text-xs text-slate-400">
+                  Real-time RFID token issuance, basement zone tracking, and tariff settlement terminal.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                <motion.button
+                  whileTap={{ scale: 0.97 }}
+                  type="button"
+                  onClick={() => plateInputRef.current?.focus()}
+                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-xs uppercase tracking-wider shadow-lg shadow-amber-500/15"
+                >
+                  <Plus className="w-4 h-4" />
+                  Log Vehicle
+                </motion.button>
+                <motion.button
+                  whileTap={{ scale: 0.97 }}
+                  type="button"
+                  onClick={handleSubmitShiftReport}
+                  disabled={submittingShift}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 font-bold text-xs disabled:opacity-50"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5 text-amber-400" />
+                  {submittingShift ? 'Logging Shift...' : 'Log Shift Report'}
+                </motion.button>
+              </div>
+            </div>
+          </motion.div>
+
           {/* Live Counters Banner */}
           <StaggerGrid className="grid grid-cols-1 sm:grid-cols-4 gap-4">
             <HoverCard className="p-5 rounded-2xl bg-slate-900 text-white border border-slate-800 shadow-md">
               <span className="text-[11px] font-bold uppercase tracking-wider text-amber-400 block mb-1">
                 Currently Parked
               </span>
-              <div className="text-3xl font-black">
-                <AnimatedNumber value={live?.currently_parked || 0} />
+              <div className="flex items-baseline gap-2">
+                <div className="text-3xl font-black">
+                  <AnimatedNumber value={currentlyParkedCount} />
+                </div>
+                <span className="text-xs text-slate-400">/ {capacityTotal} bays</span>
               </div>
-              <p className="text-[11px] text-slate-400 mt-1">Live active basement slots</p>
+              <div className="mt-2.5 w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
+                <div
+                  className={`h-full rounded-full transition-all duration-500 ${
+                    capacityPct >= 90 ? 'bg-rose-500' : 'bg-amber-400'
+                  }`}
+                  style={{ width: `${capacityPct}%` }}
+                />
+              </div>
             </HoverCard>
 
             <HoverCard className="p-5 rounded-2xl bg-white border border-slate-200 shadow-sm">
@@ -317,6 +424,7 @@ export default function ParkingDashboard() {
               <div>
                 <label className="font-bold text-slate-700 block mb-1">Number (XX-XXXX) *</label>
                 <input
+                  ref={plateInputRef}
                   type="text"
                   required
                   placeholder="e.g. 11-2233"
@@ -493,6 +601,12 @@ export default function ParkingDashboard() {
               </div>
             )}
           </div>
+
+          <RecentAlertsWidget
+            title="Gate Alerts & Notifications"
+            notifications={notifications}
+            onSelectNotification={() => setFilterStatus('Parked')}
+          />
         </PageTransition>
       </div>
 

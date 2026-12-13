@@ -7,6 +7,7 @@ use App\Http\Requests\UpdateTicketStatusRequest;
 use App\Models\Lease;
 use App\Models\MaintenanceTicket;
 use App\Services\AuditLogger;
+use App\Services\NotificationService;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -97,6 +98,16 @@ class MaintenanceTicketController extends Controller
             request: $request
         );
 
+        if ($user && $user->role === 'tenant') {
+            NotificationService::notifyRole(
+                role: 'super_admin',
+                module: 'Maintenance',
+                title: "New Tenant Ticket ({$ticket->ticket_no})",
+                message: ($user->name ?? 'Tenant') . " logged {$ticket->issue_category} request ({$ticket->priority} priority)" . ($ticket->unit ? " for Unit {$ticket->unit->unit_no}" : '') . '.',
+                actionUrl: '/maintenance'
+            );
+        }
+
         return response()->json([
             'success' => true,
             'message' => "Ticket {$ticket->ticket_no} submitted successfully.",
@@ -151,6 +162,17 @@ class MaintenanceTicketController extends Controller
             description: "Ticket {$ticket->ticket_no} status changed from '{$oldStatus}' to '{$ticket->status}'.",
             request: $request
         );
+
+        if ($ticket->tenant_user_id) {
+            NotificationService::notifyUser(
+                userId: (int) $ticket->tenant_user_id,
+                module: 'Maintenance',
+                title: "Ticket {$ticket->ticket_no} {$ticket->status}",
+                message: "Your {$ticket->issue_category} maintenance request status changed from {$oldStatus} to {$ticket->status}.",
+                actionUrl: '/tickets',
+                role: 'tenant'
+            );
+        }
 
         return response()->json([
             'success' => true,

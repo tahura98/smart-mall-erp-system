@@ -6,12 +6,14 @@ use App\Http\Requests\CheckoutParkingRequest;
 use App\Http\Requests\StoreParkingEntryRequest;
 use App\Models\ParkingLog;
 use App\Services\AuditLogger;
+use App\Services\NotificationService;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 class ParkingLogController extends Controller
 {
+    public const BASEMENT_CAPACITY = 20;
     /**
      * Display a listing of parking records.
      */
@@ -70,6 +72,18 @@ class ParkingLogController extends Controller
             description: "Issued parking token #{$log->token_no} for {$log->vehicle_reg_no} ({$log->vehicle_type}, {$log->basement_zone}).",
             request: $request
         );
+
+        $parkedCount = ParkingLog::where('status', 'Parked')->count();
+        if (($parkedCount / self::BASEMENT_CAPACITY) > 0.90) {
+            $pct = round(($parkedCount / self::BASEMENT_CAPACITY) * 100);
+            NotificationService::notifyRole(
+                role: 'super_admin',
+                module: 'Parking',
+                title: "Basement Parking High Capacity ({$pct}%)",
+                message: "Active parked vehicles ({$parkedCount}/" . self::BASEMENT_CAPACITY . ") exceed 90% basement capacity.",
+                actionUrl: '/parking'
+            );
+        }
 
         return response()->json([
             'success' => true,
@@ -214,9 +228,44 @@ class ParkingLogController extends Controller
         return response()->json([
             'success' => true,
             'currently_parked' => $parkedCount,
+            'capacity' => self::BASEMENT_CAPACITY,
             'breakdown_by_type' => $byType,
             'breakdown_by_zone' => $byZone,
             'today_revenue_bdt' => round((float) $todayRevenue, 2),
+        ]);
+    }
+
+    /**
+     * Submit daily basement gate shift handover summary and notify Super Admin.
+     */
+    public function submitShiftReport(Request $request): JsonResponse
+    {
+        $parkedCount = ParkingLog::where('status', 'Parked')->count();
+        $todayRevenue = ParkingLog::whereDate('exit_time', Carbon::today())
+            ->whereIn('status', ['Exited', 'Lost Token'])
+            ->sum('fee_bdt');
+
+        $notes = trim((string) $request->input('notes', ''));
+        $summary = "Gate shift report submitted ({$parkedCount} active parked, today's tariff ৳" . round((float) $todayRevenue, 2) . ")."
+            . ($notes !== '' ? " Notes: {$notes}" : '');
+
+        AuditLogger::log(
+            action: 'PARKING_SHIFT_REPORT',
+            description: $summary,
+            request: $request
+        );
+
+        NotificationService::notifyRole(
+            role: 'super_admin',
+            module: 'Parking',
+            title: 'Basement Parking Shift Report Logged',
+            message: $summary,
+            actionUrl: '/parking'
+        );
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Shift handover report submitted to Super Admin.',
         ]);
     }
 }

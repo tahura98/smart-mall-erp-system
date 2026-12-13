@@ -8,6 +8,7 @@ use App\Http\Requests\TenantPayInvoiceRequest;
 use App\Models\Invoice;
 use App\Services\AuditLogger;
 use App\Services\BillingService;
+use App\Services\NotificationService;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -116,6 +117,17 @@ class InvoiceController extends Controller
             request: $request
         );
 
+        if ($invoice->lease && $invoice->lease->tenant_user_id) {
+            NotificationService::notifyUser(
+                userId: (int) $invoice->lease->tenant_user_id,
+                module: 'Billing',
+                title: "New Monthly Invoice ({$invoice->invoice_no})",
+                message: "Your {$invoice->billing_month} commercial bill for Unit " . ($invoice->unit?->unit_no ?? 'N/A') . " totaling ৳{$invoice->total_payable_bdt} is ready.",
+                actionUrl: '/invoices',
+                role: 'tenant'
+            );
+        }
+
         return response()->json([
             'success' => true,
             'message' => "Invoice {$invoice->invoice_no} generated successfully.",
@@ -200,6 +212,18 @@ class InvoiceController extends Controller
             );
         }
 
+        if ($invoice->lease && $invoice->lease->tenant_user_id) {
+            $proofMsg = $proofUploaded ? ' Supporting proof has been attached.' : '';
+            NotificationService::notifyUser(
+                userId: (int) $invoice->lease->tenant_user_id,
+                module: 'Billing',
+                title: "Payment Verified ({$invoice->invoice_no})",
+                message: "Payment of ৳{$invoice->total_payable_bdt} via {$invoice->payment_method} has been verified.{$proofMsg}",
+                actionUrl: '/invoices',
+                role: 'tenant'
+            );
+        }
+
         return response()->json([
             'success' => true,
             'message' => "Payment of ৳{$invoice->total_payable_bdt} recorded via {$invoice->payment_method}.",
@@ -277,6 +301,14 @@ class InvoiceController extends Controller
             );
         }
 
+        NotificationService::notifyRoles(
+            roles: ['super_admin', 'accounts_officer'],
+            module: 'Billing',
+            title: "Tenant Online Payment ({$invoice->invoice_no})",
+            message: ($invoice->lease?->company_or_shop_name ?? $user->name) . " paid ৳{$invoice->total_payable_bdt} online via {$combinedRef}.",
+            actionUrl: '/billing'
+        );
+
         return response()->json([
             'success' => true,
             'message' => "Online payment confirmed for Invoice {$invoice->invoice_no}. Receipt is now ready.",
@@ -304,6 +336,26 @@ class InvoiceController extends Controller
             action: 'INVOICE_OVERDUE',
             description: "Invoice {$invoice->invoice_no} marked Overdue."
         );
+
+        $invoice->load(['unit', 'lease']);
+        NotificationService::notifyRoles(
+            roles: ['super_admin', 'accounts_officer'],
+            module: 'Billing',
+            title: "Invoice Overdue ({$invoice->invoice_no})",
+            message: "Invoice {$invoice->invoice_no} for Unit " . ($invoice->unit?->unit_no ?? 'N/A') . " (৳{$invoice->total_payable_bdt}) is now marked Overdue.",
+            actionUrl: '/billing'
+        );
+
+        if ($invoice->lease && $invoice->lease->tenant_user_id) {
+            NotificationService::notifyUser(
+                userId: (int) $invoice->lease->tenant_user_id,
+                module: 'Billing',
+                title: "Overdue Payment Alert ({$invoice->invoice_no})",
+                message: "Your invoice {$invoice->invoice_no} (৳{$invoice->total_payable_bdt}) is overdue. Please settle immediately via Pay Online.",
+                actionUrl: '/invoices',
+                role: 'tenant'
+            );
+        }
 
         return response()->json([
             'success' => true,

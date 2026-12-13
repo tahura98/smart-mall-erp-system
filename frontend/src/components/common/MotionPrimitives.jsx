@@ -187,6 +187,8 @@ export function MotionModal({
   maxWidthClass = 'max-w-lg',
   printSheet = false,
 }) {
+  const effectiveMaxWidth = printSheet ? 'max-w-[780px]' : maxWidthClass;
+
   const modalTree = (
     <AnimatePresence>
       {isOpen && (
@@ -199,7 +201,7 @@ export function MotionModal({
           onClick={(e) => {
             if (e.target === e.currentTarget && onClose) onClose();
           }}
-          className={`fixed inset-0 z-50 overflow-y-auto bg-slate-950/65 backdrop-blur-[2px] flex items-center justify-center p-4 ${
+          className={`fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-4 overflow-hidden ${
             printSheet
               ? 'print-modal-portal print:static print:inset-auto print:bg-white print:p-0 print:overflow-visible print:block'
               : 'print:hidden'
@@ -213,7 +215,7 @@ export function MotionModal({
             transition={MODAL_PANEL.transition}
             className={`${
               printSheet ? 'printable-modal-sheet' : ''
-            } relative w-full ${maxWidthClass} bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden my-6 print:my-0 print:border-none print:shadow-none print:rounded-none`}
+            } relative w-full ${effectiveMaxWidth} max-h-[92vh] flex flex-col bg-white rounded-xl shadow-2xl border border-slate-200 overflow-hidden print:max-h-none print:h-auto print:overflow-visible print:block print:border-none print:shadow-none print:rounded-none`}
           >
             {children}
           </motion.div>

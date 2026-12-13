@@ -112,7 +112,7 @@ export default function Login() {
             Total Office Center
           </h1>
           <p className="mt-1 text-xs text-amber-400/90 font-bold tracking-widest uppercase">
-            Commercial Complex &amp; Shopping Mall ERP
+           Commercial Complex &amp; Shopping Mall ERP
           </p>
         </motion.div>
 

@@ -85,7 +85,7 @@ export default function AdminDashboard() {
       ];
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col font-sans">
+    <div className="min-h-screen bg-slate-50 flex flex-col font-sans overflow-x-hidden print:overflow-visible">
       {/* Top Architectural Header (Hidden on Print) */}
       <div className="print:hidden">
         <Header currentSection={currentTab} onNavigate={setCurrentTab} />

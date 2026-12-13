@@ -7,6 +7,7 @@ use App\Http\Requests\UpdateLeaseRequest;
 use App\Models\Lease;
 use App\Services\AuditLogger;
 use App\Services\LeaseService;
+use App\Services\NotificationService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -85,6 +86,25 @@ class LeaseController extends Controller
             request: $request
         );
 
+        if ($lease->tenant_user_id) {
+            NotificationService::notifyUser(
+                userId: (int) $lease->tenant_user_id,
+                module: 'Leases',
+                title: "Lease Agreement Activated ({$lease->agreement_no})",
+                message: "Your commercial lease for {$lease->company_or_shop_name} (Unit " . ($lease->unit?->unit_no ?? 'Assigned') . ") is now active.",
+                actionUrl: '/unit',
+                role: 'tenant'
+            );
+        }
+
+        NotificationService::notifyRole(
+            role: 'accounts_officer',
+            module: 'Leases',
+            title: "New Commercial Lease ({$lease->agreement_no})",
+            message: "Executed lease for {$lease->company_or_shop_name} (Unit " . ($lease->unit?->unit_no ?? $lease->unit_id) . "). Billing schedule initialized.",
+            actionUrl: '/leases'
+        );
+
         return response()->json([
             'success' => true,
             'message' => "Lease agreement {$lease->agreement_no} executed successfully. Tenant portal credentials generated.",
@@ -144,6 +164,25 @@ class LeaseController extends Controller
             action: 'LEASE_UPDATED',
             description: "Updated lease agreement {$updatedLease->agreement_no} ({$updatedLease->company_or_shop_name}).",
             request: $request
+        );
+
+        if ($updatedLease->tenant_user_id) {
+            NotificationService::notifyUser(
+                userId: (int) $updatedLease->tenant_user_id,
+                module: 'Leases',
+                title: "Lease Agreement Updated ({$updatedLease->agreement_no})",
+                message: "Terms or renewal dates for {$updatedLease->company_or_shop_name} (status: {$updatedLease->status}) have been updated.",
+                actionUrl: '/unit',
+                role: 'tenant'
+            );
+        }
+
+        NotificationService::notifyRole(
+            role: 'accounts_officer',
+            module: 'Leases',
+            title: "Lease Updated ({$updatedLease->agreement_no})",
+            message: "Lease agreement for {$updatedLease->company_or_shop_name} updated (Status: {$updatedLease->status}).",
+            actionUrl: '/leases'
         );
 
         return response()->json([

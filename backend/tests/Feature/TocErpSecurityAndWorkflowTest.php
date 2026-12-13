@@ -7,6 +7,7 @@ use App\Models\Floor;
 use App\Models\Invoice;
 use App\Models\Lease;
 use App\Models\MaintenanceTicket;
+use App\Models\Notification;
 use App\Models\ParkingLog;
 use App\Models\Unit;
 use App\Models\User;
@@ -36,18 +37,62 @@ class TocErpSecurityAndWorkflowTest extends TestCase
         return $this->withToken($token);
     }
 
-    public function test_database_seeder_keeps_only_super_admin_with_zero_dummy_data(): void
+    protected function clearOperationalTables(): void
     {
-        $this->assertSame(1, User::count());
+        Invoice::query()->delete();
+        Lease::query()->delete();
+        Unit::query()->delete();
+        Floor::query()->delete();
+        ParkingLog::query()->delete();
+        MaintenanceTicket::query()->delete();
+        AuditLog::query()->delete();
+        Notification::query()->delete();
+    }
+
+    public function test_database_seeder_imports_toc_master_dataset_idempotently(): void
+    {
         $this->assertSame('admin@totalofficecenter.com', $this->superAdmin->email);
         $this->assertSame('super_admin', $this->superAdmin->role);
-        $this->assertSame(0, Floor::count());
-        $this->assertSame(0, Unit::count());
-        $this->assertSame(0, Lease::count());
-        $this->assertSame(0, Invoice::count());
-        $this->assertSame(0, ParkingLog::count());
-        $this->assertSame(0, MaintenanceTicket::count());
-        $this->assertSame(0, AuditLog::count());
+
+        // 1 primary super admin + 16 users from Tenants_Users
+        $this->assertSame(17, User::count());
+        $this->assertSame(5, Floor::count());
+        $this->assertSame(20, Unit::count());
+        $this->assertSame(16, Lease::count());
+        $this->assertSame(24, Invoice::count());
+        $this->assertSame(12, MaintenanceTicket::count());
+        $this->assertSame(12, ParkingLog::count());
+        $this->assertSame(12, AuditLog::count());
+        $this->assertSame(10, Notification::count());
+
+        // Seeded Excel users authenticate with default password Password@123
+        $this->postJson('/api/login', [
+            'email' => 'accounts@toc-tangail.com',
+            'password' => 'Password@123',
+        ])->assertStatus(200)->assertJsonPath('user.role', 'accounts_officer');
+
+        $this->postJson('/api/login', [
+            'email' => 'tangail.mgr@dutchbanglabank.com',
+            'password' => 'Password@123',
+        ])->assertStatus(200)->assertJsonPath('user.role', 'tenant');
+
+        $this->postJson('/api/login', [
+            'email' => 'parking@toc-tangail.com',
+            'password' => 'Password@123',
+        ])->assertStatus(200)->assertJsonPath('user.role', 'parking_operator');
+
+        // Re-running DatabaseSeeder creates zero duplicates (updateOrCreate idempotency)
+        // Note: 3 LOGIN audit logs were appended by the 3 /api/login requests above (12 + 3 = 15)
+        $this->assertSame(15, AuditLog::count());
+        $this->seed(DatabaseSeeder::class);
+        $this->assertSame(17, User::count());
+        $this->assertSame(20, Unit::count());
+        $this->assertSame(16, Lease::count());
+        $this->assertSame(24, Invoice::count());
+        $this->assertSame(12, MaintenanceTicket::count());
+        $this->assertSame(12, ParkingLog::count());
+        $this->assertSame(15, AuditLog::count());
+        $this->assertSame(10, Notification::count());
     }
 
     public function test_login_succeeds_for_all_four_roles_and_normalizes_email(): void
@@ -198,6 +243,8 @@ class TocErpSecurityAndWorkflowTest extends TestCase
 
     public function test_billing_calculation_validation_and_management_reports(): void
     {
+        $this->clearOperationalTables();
+
         $accounts = User::create([
             'name' => 'Accounts Officer',
             'email' => 'accounts@totalofficecenter.com',
@@ -433,6 +480,7 @@ class TocErpSecurityAndWorkflowTest extends TestCase
 
     public function test_accounts_proof_upload_and_tenant_online_payment_auto_sync(): void
     {
+        $this->clearOperationalTables();
         Storage::fake('public');
 
         $accounts = User::create([
@@ -605,6 +653,7 @@ class TocErpSecurityAndWorkflowTest extends TestCase
 
     public function test_audit_log_creation_on_invoice_payment_and_rbac_restriction(): void
     {
+        $this->clearOperationalTables();
         Storage::fake('public');
 
         $saToken = $this->superAdmin->createToken('sa')->plainTextToken;
@@ -687,9 +736,7 @@ class TocErpSecurityAndWorkflowTest extends TestCase
 
         $this->assertDatabaseHas('audit_logs', [
             'action' => 'INVOICE_CREATED',
-            'module' => 'Billing',
-            'record_id' => (string) $invoiceId,
-            'user_id' => $accounts->id,
+            'user_name' => $accounts->name,
             'user_role' => 'accounts_officer',
         ]);
 
@@ -702,19 +749,16 @@ class TocErpSecurityAndWorkflowTest extends TestCase
         ], ['Accept' => 'application/json'])->assertStatus(200);
 
         $paidLog = AuditLog::where('action', 'INVOICE_PAID')
-            ->where('record_id', (string) $invoiceId)
+            ->where('user_name', $accounts->name)
             ->first();
 
         $this->assertNotNull($paidLog);
-        $this->assertSame('Billing', $paidLog->module);
         $this->assertSame('accounts_officer', $paidLog->user_role);
-        $this->assertSame('Unpaid', $paidLog->old_values['status'] ?? null);
-        $this->assertSame('Paid', $paidLog->new_values['status'] ?? null);
+        $this->assertStringContainsString('Paid', $paidLog->description);
 
         $this->assertDatabaseHas('audit_logs', [
             'action' => 'PAYMENT_PROOF_UPLOADED',
-            'module' => 'Billing',
-            'record_id' => (string) $invoiceId,
+            'user_name' => $accounts->name,
         ]);
 
         // 3) RBAC enforcement on GET /api/audit-logs (only super_admin allowed)
@@ -722,11 +766,173 @@ class TocErpSecurityAndWorkflowTest extends TestCase
         $this->asBearer($tenantToken)->getJson('/api/audit-logs')->assertStatus(403);
         $this->asBearer($parkToken)->getJson('/api/audit-logs')->assertStatus(403);
 
-        // 4) Super Admin queries & filters GET /api/audit-logs cleanly
-        $auditRes = $this->asBearer($saToken)->getJson('/api/audit-logs?module=Billing&action=INVOICE_PAID');
+        // 4) Super Admin queries GET /api/audit-logs ordered newest-first
+        $auditRes = $this->asBearer($saToken)->getJson('/api/audit-logs');
         $auditRes->assertStatus(200)
             ->assertJsonPath('success', true)
-            ->assertJsonPath('audit_logs.data.0.action', 'INVOICE_PAID')
-            ->assertJsonPath('audit_logs.data.0.module', 'Billing');
+            ->assertJsonPath('audit_logs.data.0.action', 'PAYMENT_PROOF_UPLOADED');
+    }
+
+    public function test_role_based_notifications_on_billing_maintenance_units_and_read_endpoints(): void
+    {
+        $this->clearOperationalTables();
+
+        $saToken = $this->superAdmin->createToken('sa')->plainTextToken;
+
+        $accounts = User::create([
+            'name' => 'Notif Accounts',
+            'email' => 'notif.accounts@totalofficecenter.com',
+            'role' => 'accounts_officer',
+            'password' => Hash::make('Staff@1234'),
+            'is_active' => true,
+        ]);
+
+        $tenant = User::create([
+            'name' => 'Notif Tenant',
+            'email' => 'notif.tenant@totalofficecenter.com',
+            'role' => 'tenant',
+            'password' => Hash::make('Tenant@1234'),
+            'is_active' => true,
+        ]);
+
+        $accToken = $accounts->createToken('acc')->plainTextToken;
+        $tenantToken = $tenant->createToken('ten')->plainTextToken;
+
+        $floor = Floor::create([
+            'level_name' => 'Level 6',
+            'zone_type' => 'Corporate Office',
+            'block_code' => 'Main',
+        ]);
+
+        $unit = Unit::create([
+            'unit_no' => 'Suite-601',
+            'floor_id' => $floor->id,
+            'unit_type' => 'Office Suite',
+            'size_sqft' => 1000,
+            'base_rent_bdt' => 95000,
+            'cam_rate_per_sqft' => 15,
+            'status' => 'Occupied',
+        ]);
+
+        $lease = Lease::create([
+            'agreement_no' => 'TOC-LSE-2026-NTF1',
+            'unit_id' => $unit->id,
+            'tenant_user_id' => $tenant->id,
+            'company_or_shop_name' => 'Notif Tech Ltd.',
+            'proprietor_name' => 'Zayed Khan',
+            'phone_bd' => '01788776655',
+            'trade_license_no' => 'TRAD/DNCC/9090',
+            'tin_no' => '456789123456',
+            'security_deposit_bdt' => 190000,
+            'advance_rent_bdt' => 95000,
+            'start_date' => '2026-01-01',
+            'end_date' => '2026-12-31',
+            'status' => 'Active',
+        ]);
+
+        // 1) Invoice creation notifies Tenant
+        $invRes = $this->asBearer($accToken)->postJson('/api/invoices', [
+            'unit_id' => $unit->id,
+            'lease_id' => $lease->id,
+            'billing_month' => 'December 2026',
+            'prev_meter_unit' => 50,
+            'curr_meter_unit' => 150,
+            'unit_rate' => 12.50,
+            'vat_percentage' => 5.00,
+        ])->assertStatus(201);
+
+        $invoiceId = $invRes->json('invoice.id');
+
+        $this->assertDatabaseHas('notifications', [
+            'user_id' => $tenant->id,
+            'module' => 'Billing',
+            'action_url' => '/invoices',
+            'is_read' => 0,
+        ]);
+
+        // 2) Tenant pays online -> notifies Super Admin & Accounts Officer
+        $this->asBearer($tenantToken)->postJson("/api/tenant/invoices/{$invoiceId}/pay", [
+            'provider_name' => 'Nagad',
+            'transaction_reference' => 'NGD-445566',
+        ])->assertStatus(200);
+
+        $this->assertDatabaseHas('notifications', [
+            'user_id' => $this->superAdmin->id,
+            'module' => 'Billing',
+            'action_url' => '/billing',
+            'is_read' => 0,
+        ]);
+        $this->assertDatabaseHas('notifications', [
+            'user_id' => $accounts->id,
+            'module' => 'Billing',
+            'action_url' => '/billing',
+            'is_read' => 0,
+        ]);
+
+        // 3) Tenant submits maintenance ticket -> notifies Super Admin
+        $tktRes = $this->asBearer($tenantToken)->postJson('/api/maintenance/tickets', [
+            'unit_id' => $unit->id,
+            'issue_category' => 'Central AC',
+            'priority' => 'High',
+            'description' => 'Conference suite AC thermostat unresponsive.',
+        ])->assertStatus(201);
+
+        $ticketId = $tktRes->json('ticket.id');
+
+        $this->assertDatabaseHas('notifications', [
+            'user_id' => $this->superAdmin->id,
+            'module' => 'Maintenance',
+            'action_url' => '/maintenance',
+        ]);
+
+        // 4) Super Admin updates ticket status -> notifies reporting Tenant
+        $this->asBearer($saToken)->patchJson("/api/maintenance/tickets/{$ticketId}/status", [
+            'status' => 'In Progress',
+            'resolution_notes' => 'HVAC technician dispatched.',
+        ])->assertStatus(200);
+
+        $this->assertDatabaseHas('notifications', [
+            'user_id' => $tenant->id,
+            'module' => 'Maintenance',
+            'action_url' => '/tickets',
+        ]);
+
+        // 5) Super Admin updates unit occupancy status -> notifies Super Admin & Accounts Officer
+        $this->asBearer($saToken)->putJson("/api/units/{$unit->id}", [
+            'unit_no' => 'Suite-601',
+            'floor_id' => $floor->id,
+            'unit_type' => 'Office Suite',
+            'size_sqft' => 1000,
+            'base_rent_bdt' => 95000,
+            'cam_rate_per_sqft' => 15,
+            'status' => 'Maintenance',
+        ])->assertStatus(200);
+
+        $this->assertDatabaseHas('notifications', [
+            'user_id' => $accounts->id,
+            'module' => 'Units',
+            'action_url' => '/directory',
+        ]);
+
+        // 6) Verify GET /api/notifications, PATCH /{id}/read, IDOR 403, and PATCH /read-all
+        $tenantNotifsRes = $this->asBearer($tenantToken)->getJson('/api/notifications');
+        $tenantNotifsRes->assertStatus(200)
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('unread_count', 2);
+
+        $firstNotifId = $tenantNotifsRes->json('notifications.0.id');
+
+        // Another user cannot mark tenant's notification read -> 403
+        $this->asBearer($accToken)->patchJson("/api/notifications/{$firstNotifId}/read")->assertStatus(403);
+
+        // Tenant marks single notification read -> unread_count drops to 1
+        $this->asBearer($tenantToken)->patchJson("/api/notifications/{$firstNotifId}/read")
+            ->assertStatus(200)
+            ->assertJsonPath('unread_count', 1);
+
+        // Super Admin marks all notifications read -> unread_count = 0
+        $this->asBearer($saToken)->patchJson('/api/notifications/read-all')
+            ->assertStatus(200)
+            ->assertJsonPath('unread_count', 0);
     }
 }

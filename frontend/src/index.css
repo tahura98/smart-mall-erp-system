@@ -27,10 +27,10 @@
   background: #94a3b8;
 }
 
-/* Enterprise A4 Portrait Print Stylesheet (210mm x 297mm, 12mm margin -> 186mm printable width) */
+/* Enterprise A4 Portrait Print Stylesheet (210mm x 297mm, 10mm margin -> 190mm printable width) */
 @page {
   size: A4 portrait;
-  margin: 12mm;
+  margin: 10mm;
 }
 
 @media print {
@@ -49,11 +49,12 @@
     margin: 0 !important;
     padding: 0 !important;
     font-size: 11px !important;
+    overflow-x: hidden !important;
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
   }
 
-  /* Hide app chrome: sidebars, headers, navs, toolbars, buttons */
+  /* Hide app chrome: sidebars, topbar, filter controls, buttons */
   aside,
   header,
   nav,
@@ -61,7 +62,7 @@
     display: none !important;
   }
 
-  /* Ensure Framer Motion inline transforms/opacity never clip or offset printed views */
+  /* Reset Framer Motion transforms, animations, transitions, and opacity for crisp print rendering */
   #root,
   #root main,
   #root main > div,
@@ -71,9 +72,11 @@
   .printable-modal-sheet * {
     transform: none !important;
     opacity: 1 !important;
+    animation: none !important;
+    transition: none !important;
   }
 
-  /* When printing any modal (Invoice Receipt, Lease Agreement, Payment Proof), hide entire #root */
+  /* When printing any modal (Invoice Receipt, Lease Agreement, Payment Proof), hide #root */
   body.printing-modal #root {
     display: none !important;
   }
@@ -81,6 +84,8 @@
   .print-modal-portal {
     position: static !important;
     inset: auto !important;
+    max-height: none !important;
+    height: auto !important;
     overflow: visible !important;
     display: block !important;
     background: #ffffff !important;
@@ -88,12 +93,14 @@
     margin: 0 !important;
   }
 
-  /* Constrain all printable A4 documents and reports to exact printable A4 width (210mm - 2*12mm = 186mm) */
+  /* Standardize printable reports & modal documents to exact 190mm A4 printable width */
   .print-a4-preview,
   .printable-modal-sheet {
     position: static !important;
     width: 100% !important;
-    max-width: 186mm !important;
+    max-width: 190mm !important;
+    max-height: none !important;
+    height: auto !important;
     margin: 0 auto !important;
     padding: 0 !important;
     background: #ffffff !important;
@@ -102,11 +109,17 @@
     border-radius: 0 !important;
     font-size: 11px !important;
     overflow: visible !important;
+    display: block !important;
   }
 
+  .printable-modal-sheet > div,
   .print-a4-preview .overflow-x-auto,
   .printable-modal-sheet .overflow-x-auto {
+    max-height: none !important;
+    height: auto !important;
     overflow: visible !important;
+    padding: 0 !important;
+    background: #ffffff !important;
   }
 
   .print-a4-preview table,
