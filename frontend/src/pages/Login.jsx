@@ -18,15 +18,17 @@ export default function Login() {
   const [email, setEmail] = useState('admin@totalofficecenter.com');
   const [password, setPassword] = useState('Admin@1234');
   const [error, setError] = useState('');
-  const [submitting, setSubmitting] = useState(false);
+  const [loading, setLoading] = useState(false);
 
   const { login } = useAuth();
   const navigate = useNavigate();
 
   const handleLogin = async (e) => {
     e.preventDefault();
+    if (loading) return;
+
     setError('');
-    setSubmitting(true);
+    setLoading(true);
 
     const cleanEmail = email.trim().toLowerCase();
     const cleanPassword = password;
@@ -45,9 +47,20 @@ export default function Login() {
         }
       }
     } catch (err) {
-      setError(err.message || 'Authentication failed. Please verify credentials.');
+      const isConnectionIssue =
+        !err?.response &&
+        (err?.code === 'ECONNABORTED' ||
+          err?.code === 'ERR_NETWORK' ||
+          /network error|timeout|connect/i.test(String(err?.message || '')));
+
+      setError(
+        err?.userMessage ||
+          (isConnectionIssue
+            ? err?.message || 'Cannot connect to server. Please check if the backend API is running.'
+            : err?.message || 'Authentication failed. Please verify credentials.')
+      );
     } finally {
-      setSubmitting(false);
+      setLoading(false);
     }
   };
 
@@ -197,35 +210,19 @@ export default function Login() {
                     whileTap={{ scale: 0.98 }}
                     transition={GENTLE_SPRING}
                     type="submit"
-                    disabled={submitting}
+                    disabled={loading}
                     className="w-full mt-2 py-3 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-70 text-amber-400 text-xs font-bold uppercase tracking-wider transition-colors duration-200 shadow-lg shadow-slate-900/20 flex items-center justify-center gap-2 overflow-hidden"
                   >
-                    <AnimatePresence mode="wait">
-                      {submitting ? (
-                        <motion.span
-                          key="loading"
-                          initial={{ opacity: 0, y: 6 }}
-                          animate={{ opacity: 1, y: 0 }}
-                          exit={{ opacity: 0, y: -6 }}
-                          transition={{ duration: 0.15 }}
-                          className="inline-flex items-center gap-2"
-                        >
-                          <Loader2 className="w-4 h-4 animate-spin" />
-                          Verifying Session...
-                        </motion.span>
-                      ) : (
-                        <motion.span
-                          key="idle"
-                          initial={{ opacity: 0, y: 6 }}
-                          animate={{ opacity: 1, y: 0 }}
-                          exit={{ opacity: 0, y: -6 }}
-                          transition={{ duration: 0.15 }}
-                          className="inline-flex items-center gap-2"
-                        >
-                          Access ERP Portal <ArrowRight className="w-4 h-4" />
-                        </motion.span>
-                      )}
-                    </AnimatePresence>
+                    {loading ? (
+                      <span className="inline-flex items-center gap-2">
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        Verifying Session...
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-2">
+                        Access ERP Portal <ArrowRight className="w-4 h-4" />
+                      </span>
+                    )}
                   </motion.button>
                 </StaggerItem>
               </form>

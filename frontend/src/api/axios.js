@@ -52,6 +52,7 @@ export function resolveStorageUrl(filePath) {
 
 const api = axios.create({
   baseURL: resolveApiBaseUrl(),
+  timeout: 10000,
   headers: {
     'Content-Type': 'application/json',
     Accept: 'application/json',
@@ -83,6 +84,21 @@ api.interceptors.response.use(
     return response;
   },
   (error) => {
+    if (!error.response) {
+      error.isNetworkOrTimeoutError = true;
+      error.userMessage =
+        error.code === 'ECONNABORTED'
+          ? 'Server request timed out after 10 seconds. Please check if the backend API is running.'
+          : 'Cannot connect to server. Please check if the backend API is running.';
+    } else if (error.response.status >= 502 && error.response.status <= 504) {
+      error.userMessage = 'Backend API server is unreachable. Please check if Laravel is running on port 8000.';
+    } else if (
+      error.response.status >= 500 &&
+      typeof error.response.data === 'string'
+    ) {
+      error.userMessage = 'Backend server error or API unreachable. Please ensure Laravel and MySQL are running.';
+    }
+
     if (error.response && error.response.status === 401) {
       localStorage.removeItem('toc_erp_token');
       localStorage.removeItem('toc_erp_user');

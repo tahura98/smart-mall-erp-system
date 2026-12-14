@@ -5,13 +5,27 @@ const AuthContext = createContext(null);
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(() => {
-    const saved = localStorage.getItem('toc_erp_user') || localStorage.getItem('smart_mall_user');
-    return saved ? JSON.parse(saved) : null;
+    try {
+      const saved = localStorage.getItem('toc_erp_user') || localStorage.getItem('smart_mall_user');
+      return saved ? JSON.parse(saved) : null;
+    } catch {
+      localStorage.removeItem('toc_erp_user');
+      localStorage.removeItem('smart_mall_user');
+      return null;
+    }
   });
   const [token, setToken] = useState(() => {
     return localStorage.getItem('toc_erp_token') || localStorage.getItem('smart_mall_token') || null;
   });
   const [loading, setLoading] = useState(false);
+
+  // Immediately ensure loading is false when no saved token exists (no hanging /api/user request)
+  useEffect(() => {
+    const savedToken = localStorage.getItem('toc_erp_token') || localStorage.getItem('smart_mall_token');
+    if (!savedToken) {
+      setLoading(false);
+    }
+  }, []);
 
   const setAuthSession = (authToken, authUser) => {
     if (authToken && authUser) {
@@ -33,11 +47,10 @@ export function AuthProvider({ children }) {
     setLoading(true);
     try {
       const res = await api.post('/login', { email, password });
-      if (res.data && res.data.token) {
+      if (res.data && res.data.token && res.data.user) {
         const authToken = res.data.token;
         const authUser = res.data.user;
         setAuthSession(authToken, authUser);
-        setLoading(false);
         return {
           success: true,
           user: authUser,
@@ -45,11 +58,20 @@ export function AuthProvider({ children }) {
           redirect_path: res.data.redirect_path,
         };
       }
-      throw new Error(res.data?.message || 'Login failed.');
+      throw new Error(res.data?.message || 'Unexpected login response from server.');
     } catch (err) {
+      const msg =
+        err.userMessage ||
+        (!err.response
+          ? 'Cannot connect to server. Please check if the backend API is running.'
+          : err.response?.data?.message || err.message || 'Login failed. Please check your credentials.');
+      const wrappedError = new Error(msg);
+      wrappedError.response = err.response;
+      wrappedError.code = err.code;
+      wrappedError.userMessage = err.userMessage;
+      throw wrappedError;
+    } finally {
       setLoading(false);
-      const msg = err.response?.data?.message || err.message || 'Login failed. Please check your credentials.';
-      throw new Error(msg);
     }
   };
 
