@@ -935,4 +935,41 @@ class TocErpSecurityAndWorkflowTest extends TestCase
             ->assertStatus(200)
             ->assertJsonPath('unread_count', 0);
     }
+
+    public function test_cors_preflight_and_cross_domain_sanctum_auth_for_production_origins(): void
+    {
+        $vercelOrigin = 'https://total-office-center.vercel.app';
+
+        $preflight = $this->withHeaders([
+            'Origin' => $vercelOrigin,
+            'Access-Control-Request-Method' => 'POST',
+            'Access-Control-Request-Headers' => 'Authorization, Content-Type',
+        ])->options('/api/login');
+
+        $preflight->assertStatus(204);
+        $this->assertSame($vercelOrigin, $preflight->headers->get('Access-Control-Allow-Origin'));
+        $this->assertSame('true', $preflight->headers->get('Access-Control-Allow-Credentials'));
+
+        $loginRes = $this->withHeaders([
+            'Origin' => $vercelOrigin,
+            'Referer' => $vercelOrigin . '/login',
+        ])->postJson('/api/login', [
+            'email' => 'admin@totalofficecenter.com',
+            'password' => 'Admin@1234',
+        ]);
+
+        $loginRes->assertStatus(200);
+        $this->assertSame($vercelOrigin, $loginRes->headers->get('Access-Control-Allow-Origin'));
+        $this->assertSame('true', $loginRes->headers->get('Access-Control-Allow-Credentials'));
+
+        $token = $loginRes->json('token');
+        $meRes = $this->withHeaders([
+            'Origin' => $vercelOrigin,
+            'Authorization' => 'Bearer ' . $token,
+        ])->getJson('/api/me');
+
+        $meRes->assertStatus(200)
+            ->assertJsonPath('user.email', 'admin@totalofficecenter.com');
+        $this->assertSame($vercelOrigin, $meRes->headers->get('Access-Control-Allow-Origin'));
+    }
 }

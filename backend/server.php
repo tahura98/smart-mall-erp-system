@@ -16,6 +16,18 @@ $uri = urldecode(
 
 // Explicitly serve uploaded proof images/PDFs under /storage/*
 if (str_starts_with($uri, '/storage/') && $storagePublicRoot !== false) {
+    $origin = $_SERVER['HTTP_ORIGIN'] ?? '*';
+    header('Access-Control-Allow-Origin: ' . ($origin !== '' ? $origin : '*'));
+    header('Access-Control-Allow-Credentials: true');
+    header('Access-Control-Allow-Methods: GET, HEAD, OPTIONS');
+    header('Access-Control-Allow-Headers: Content-Type, Authorization, X-Requested-With, Accept, Origin');
+    header('Vary: Origin');
+
+    if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'OPTIONS') {
+        http_response_code(204);
+        exit;
+    }
+
     $relative = ltrim(substr($uri, strlen('/storage/')), '/');
     $candidate = realpath($storagePublicRoot . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $relative));
 
@@ -34,7 +46,6 @@ if (str_starts_with($uri, '/storage/') && $storagePublicRoot !== false) {
         header('Content-Type: ' . $contentType);
         header('Content-Length: ' . filesize($candidate));
         header('Cache-Control: public, max-age=86400');
-        header('Access-Control-Allow-Origin: *');
         readfile($candidate);
         exit;
     }

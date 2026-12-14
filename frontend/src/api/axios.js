@@ -1,7 +1,57 @@
 import axios from 'axios';
 
+const isLocalHost = () => {
+  if (import.meta.env.DEV) return true;
+  if (typeof window === 'undefined') return false;
+  const host = window.location.hostname;
+  return host === 'localhost' || host === '127.0.0.1' || host === '::1';
+};
+
+export function resolveApiBaseUrl() {
+  const raw = String(import.meta.env.VITE_API_URL || '').trim();
+  if (raw) {
+    const clean = raw.replace(/\/+$/, '');
+    return clean.endsWith('/api') ? clean : `${clean}/api`;
+  }
+
+  if (isLocalHost()) {
+    return import.meta.env.DEV ? '/api' : 'http://127.0.0.1:8000/api';
+  }
+
+  console.error(
+    '[TOC ERP] VITE_API_URL is not configured for production. Please set VITE_API_URL in your deployment environment variables.'
+  );
+  return '/api';
+}
+
+export function getBackendOrigin() {
+  const raw = String(import.meta.env.VITE_API_URL || '').trim();
+  if (raw) {
+    return raw.replace(/\/+$/, '').replace(/\/api$/i, '');
+  }
+
+  if (isLocalHost()) {
+    return import.meta.env.DEV ? '' : 'http://127.0.0.1:8000';
+  }
+
+  return '';
+}
+
+export function resolveStorageUrl(filePath) {
+  if (!filePath) return null;
+  const value = String(filePath).trim();
+  if (/^https?:\/\//i.test(value)) {
+    return value;
+  }
+
+  const cleanRelative = value.replace(/^\/?(storage\/)?/, '');
+  const storagePath = `/storage/${cleanRelative}`;
+  const origin = getBackendOrigin();
+  return origin ? `${origin}${storagePath}` : storagePath;
+}
+
 const api = axios.create({
-  baseURL: '/api',
+  baseURL: resolveApiBaseUrl(),
   headers: {
     'Content-Type': 'application/json',
     Accept: 'application/json',

@@ -15,6 +15,7 @@ import {
   formatPaymentMethod,
   formatPaidByRole,
 } from '../../utils/formatters';
+import { resolveStorageUrl } from '../../api/axios';
 import { MotionModal } from '../common/MotionPrimitives';
 
 export default function PaymentProofModal({ invoice, onClose }) {
@@ -27,10 +28,7 @@ export default function PaymentProofModal({ invoice, onClose }) {
   }, [invoice]);
 
   const proofUrl = invoice
-    ? invoice.payment_proof_url ||
-      (invoice.payment_proof_path
-        ? `/storage/${String(invoice.payment_proof_path).replace(/^\/?(storage\/)?/, '')}`
-        : null)
+    ? resolveStorageUrl(invoice.payment_proof_url || invoice.payment_proof_path)
     : null;
 
   const isPdf = Boolean(proofUrl && proofUrl.toLowerCase().endsWith('.pdf'));

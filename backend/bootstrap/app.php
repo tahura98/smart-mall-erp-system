@@ -13,14 +13,18 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware) {
+        // Trust reverse proxies (Render, Railway, Fly.io, Cloudflare, Vercel) for HTTPS detection
+        $middleware->trustProxies(at: '*');
+
         // Register role middleware alias
         $middleware->alias([
             'role' => EnsureRole::class,
         ]);
 
-        // Exclude api routes from CSRF
+        // Exclude API and CSRF cookie routes from CSRF token failures
         $middleware->validateCsrfTokens(except: [
             'api/*',
+            'sanctum/csrf-cookie',
         ]);
 
         // Enable stateful Sanctum domains if using cookie authentication
